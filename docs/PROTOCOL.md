@@ -67,8 +67,12 @@ The product code is also broadcast in the advertising data (manufacturer data, c
 
 | Firmware | v1 requests | v2 requests | Replies |
 |---|---|---|---|
-| 3.11 (verified live) | accepted | accepted (single and multi-frame, reads and writes) | always v1 plaintext |
-| newer | unknown | expected – the vendor app always sends v2 | – |
+| 3.11 (verified live) | accepted | accepted (single and multi-frame, reads and writes) | v1 plaintext |
+| 3.14, 3.20 (community reports, [#4](https://github.com/cr0ssn0tice/Spider-Farmer-GGS-Controller-MQTT/issues/4), [#7](https://github.com/cr0ssn0tice/Spider-Farmer-GGS-Controller-MQTT/issues/7)) | ignored (no reply) | required | **v2**, same static key – decrypted automatically |
+
+Decrypt a v2 message only after reassembling all chunks by offset – the CBC chain runs across chunk boundaries.
+A partial XOR "keystream" derived from known plaintext only matches the first 16-byte block, because CBC with a
+fixed IV is deterministic for the first block only.
 
 All implementations therefore default to **`auto`**: send v2 like the app, and switch to v1 once if a v2 request
 gets no reply or a write does not read back. v2 replies, should a firmware ever send them, are decrypted with every
