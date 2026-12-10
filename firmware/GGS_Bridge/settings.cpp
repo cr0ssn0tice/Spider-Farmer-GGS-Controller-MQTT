@@ -52,6 +52,7 @@ void Settings::load() {
   ggsAddress = p.getString("ggsAddr", "");
   ggsName = p.getString("ggsName", ggsName);
   pollMs = p.getUInt("pollMs", pollMs);
+  proto = p.getUChar("proto", proto);
   links = p.getUChar("links", DEFAULT_LINKS);
   tzName = p.getString("tzName", tzName);
   tzPosix = p.getString("tzPosix", tzPosix);
@@ -68,7 +69,7 @@ void Settings::save() {
   p.putString("mqttUser", mqttUser); p.putString("mqttPass", mqttPass);
   p.putString("mqttBase", mqttBase); p.putBool("haDisc", haDiscovery); p.putString("haPrefix", haPrefix);
   p.putString("name", bridgeName); p.putString("ggsAddr", ggsAddress); p.putString("ggsName", ggsName);
-  p.putUInt("pollMs", pollMs); p.putUChar("links", links);
+  p.putUInt("pollMs", pollMs); p.putUChar("proto", proto); p.putUChar("links", links);
   p.putString("tzName", tzName); p.putString("tzPosix", tzPosix); p.putString("ntp", ntpServer); p.putBool("autoTime", autoTimeSync);
   p.end();
 }
@@ -86,6 +87,7 @@ bool Settings::set(const String& k, const String& v) {
   else if (k == "name") bridgeName = v;
   else if (k == "ggs.address") ggsAddress = v;
   else if (k == "ggs.name") ggsName = v;
+  else if (k == "ggs.proto") { if (v == "v1") proto = 1; else if (v == "v2") proto = 2; else if (v == "auto") proto = 0; else return false; }
   else if (k == "ggs.poll") pollMs = std::max<long>(3000, v.toInt() * 1000);
   else if (k == "links") {
     String s = v; s.toLowerCase();
@@ -115,6 +117,7 @@ String Settings::dump(bool mask) const {
   o += "ggs.name     = " + ggsName + "\n";
   o += "ggs.address  = " + (ggsAddress.length() ? m(ggsAddress) : String("(auto discover)")) + "\n";
   o += "ggs.poll     = " + String(pollMs / 1000) + " s\n";
+  o += "ggs.proto    = " + String(proto == 1 ? "v1" : proto == 2 ? "v2" : "auto") + "\n";
   o += "tz           = " + tzName + " / " + tzPosix + "\n";
   o += "ntp          = " + ntpServer + "  time.auto = " + (autoTimeSync ? "on" : "off") + "\n";
   return o;

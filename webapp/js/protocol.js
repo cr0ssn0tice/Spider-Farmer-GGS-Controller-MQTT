@@ -1,9 +1,10 @@
-// protocol.js – GGS BLE framing (v1 plaintext), verified live against SF-GGS-CB FW 3.11.
+// protocol.js – GGS BLE framing (v1 plaintext and v2 AES), verified live against SF-GGS-CB FW 3.11.
 //
 // Frame (big endian):
 //   AA AA | 00 03 | len = frame_len-8 (u16) | version (u16, 1 = plaintext) | CRC16/Modbus of whole message (u16)
 //   | total (u32) | offset (u32) | chunk_len (u16) | chunk | CRC16/Modbus over everything before (u16)
-// The device accepts v1 plaintext requests (S-13) – so no AES key is needed or shipped here.
+// v2 = AES-128-CBC/PKCS#7 with the static per-product key/IV of the vendor app (what the app sends). FW 3.11 accepts
+// both v1 (S-13) and v2; v2 is the default because the app uses it, v1 stays as fallback.
 // Chunk sizes 60/100/150/400 verified (C-01…C-06). Keep frames below the ATT MTU: Chrome turns larger writes into
 // Prepared/Long Writes, which the device accepts but ignores (G-07/G-08).
 
@@ -11,6 +12,39 @@ export const SERVICE = "000000ff-0000-1000-8000-00805f9b34fb";
 export const CHAR_NOTIFY = "0000ff01-0000-1000-8000-00805f9b34fb";
 export const CHAR_WRITE = "0000ff02-0000-1000-8000-00805f9b34fb";
 const HEADER = 20;
+
+import { cbcEncrypt, cbcDecrypt } from "./aes.js";
+
+// Static AES-128 key/IV per Spider Farmer product code, shipped in the vendor app. Publicly documented by
+// github.com/matthias1232/spider-farmer-homeassistant (firmware/ggs/main/ggs_ble.c); pcode 1004 verified against
+// captured app traffic and live on FW 3.11. Product-wide constants, not per-user secrets.
+export const GGS_PCODE = 1004;
+const te = new TextEncoder();
+export const KEYS = new Map([
+  [1004, ["iVi6D24KxbrvXUuO", "RnWokNEvKW6LcWJg"]],   // GGS controller (SF-GGS-CB)
+  [1002, ["mKli62mtym9j6Odi", "h411AfTnVVusvsjE"]],
+  [1003, ["lVIlATSlxaS1btfd", "84Rf7SUkinfvxNlc"]],
+  [1005, ["BkJu61kLt3afuogT", "2AKVNUbU4mvU3Elt"]],
+  [1007, ["FIUz0N1xrmaaso61", "75YdgtITdMfiyS5x"]],
+  [1008, ["v04Y436txRWeHd6w", "2pci13UbdjPR1blE"]],
+  [0, ["bt3MSw3YDM0gRdEP", "J4G0M9dX1f1v3fXr"]],
+].map(([pc, [k, iv]]) => [pc, [te.encode(k), te.encode(iv)]]));
+
+export function encrypt(bytes, pcode = GGS_PCODE) {
+  const [k, iv] = KEYS.get(pcode) || KEYS.get(GGS_PCODE);
+  return cbcEncrypt(k, iv, bytes);
+}
+
+// tries the preferred key first, then all others → { pcode, bytes } or null
+export function decrypt(bytes, prefer = GGS_PCODE) {
+  for (const pc of [prefer, ...[...KEYS.keys()].filter((k) => k !== prefer)]) {
+    if (!KEYS.has(pc)) continue;
+    const [k, iv] = KEYS.get(pc);
+    const pt = cbcDecrypt(k, iv, bytes);
+    if (pt && (pt[0] === 0x7b || pt[0] === 0x5b)) return { pcode: pc, bytes: pt };
+  }
+  return null;
+}
 
 export function crc16modbus(bytes) {
   let crc = 0xffff;
@@ -32,8 +66,10 @@ export function newMsgId() {
 const enc = new TextEncoder();
 const dec = new TextDecoder("utf-8", { fatal: false });
 
-export function buildFrames(obj, chunkSize = 150) {
-  const msg = enc.encode(typeof obj === "string" ? obj : JSON.stringify(obj));
+export function buildFrames(obj, chunkSize = 150, version = 1, pcode = GGS_PCODE) {
+  let msg = enc.encode(typeof obj === "string" ? obj : JSON.stringify(obj));
+  if (version === 2) msg = encrypt(msg, pcode);
+  else version = 1;
   const msgCrc = crc16modbus(msg);
   const frames = [];
   for (let off = 0; off < msg.length; off += chunkSize) {
@@ -43,7 +79,7 @@ export function buildFrames(obj, chunkSize = 150) {
     v.setUint16(0, 0xaaaa);
     v.setUint16(2, 0x0003);
     v.setUint16(4, f.length - 8);
-    v.setUint16(6, 1);
+    v.setUint16(6, version);
     v.setUint16(8, msgCrc);
     v.setUint32(10, msg.length);
     v.setUint32(14, off);
@@ -57,7 +93,10 @@ export function buildFrames(obj, chunkSize = 150) {
 
 // Stream reassembler: notifications may split or join frames; bare JSON replies come without a frame.
 export class Reassembler {
-  constructor() { this.buf = new Uint8Array(0); this.groups = new Map(); this.stats = { frames: 0, crcErr: 0, v2: 0 }; }
+  constructor() {
+    this.buf = new Uint8Array(0); this.groups = new Map(); this.stats = { frames: 0, crcErr: 0, v2: 0 };
+    this.pcode = GGS_PCODE;   // key that last decrypted a v2 message
+  }
 
   feed(data) {
     const out = [];
@@ -95,7 +134,14 @@ export class Reassembler {
       if (g.got >= len) {
         this.groups.delete(key);
         if (crc16modbus(g.data) !== msgCrc) { this.stats.crcErr++; continue; }
-        if (version !== 1) { this.stats.v2++; out.push({ version, text: null }); continue; }
+        if (version === 2) {
+          this.stats.v2++;
+          const d = decrypt(g.data, this.pcode);
+          if (d) this.pcode = d.pcode;
+          out.push({ version, text: d ? dec.decode(d.bytes) : null });
+          continue;
+        }
+        if (version !== 1) { out.push({ version, text: null }); continue; }
         out.push({ version, text: dec.decode(g.data) });
       }
     }

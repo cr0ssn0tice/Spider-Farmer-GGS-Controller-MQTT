@@ -18,7 +18,8 @@ primary local control channel.
    two 16-bit checksums. Trying the common CRC-16 variants identified **CRC-16/Modbus** for both the frame and
    the reassembled message. All captured frames validated afterwards.
 4. **App traffic (HCI snoop log)** showed version-2 frames whose payload is encrypted; the replies were still
-   version 1. Prior-art projects document the encryption; it is not needed here (see step 3 of the active phase).
+   version 1. Prior art (matthias1232/spider-farmer-homeassistant) publishes the static per-product AES key/IV
+   from the app; with the pcode-1004 pair every captured app frame decrypted to valid JSON with valid padding.
 
 ## 3. Active verification
 
@@ -27,6 +28,8 @@ write, restore every change, never send firmware/reset/pairing/Wi-Fi/debug metho
 only briefly and supervised.
 
 1. **Plaintext requests** – a self-built version-1 `getDevSta` frame was answered: encryption is optional.
+   Self-built version-2 frames (single and multi-frame, a read and a reversible write) work as well – the tools
+   default to v2 so they keep working if a firmware update ever makes encryption mandatory.
 2. **Method discovery** – read methods were confirmed by their `data`; about 580 additional `get*` name
    candidates produced no further methods (the controller answers `code 200` to anything).
 3. **Key paths** – `getConfigField` with 30+ key paths mapped the configuration tree.

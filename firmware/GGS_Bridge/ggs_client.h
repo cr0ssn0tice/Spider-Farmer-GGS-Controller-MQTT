@@ -24,6 +24,7 @@ struct ClientConfig {
   String address;            // optional "aa:bb:cc:dd:ee:ff"; empty = discover by name
   uint32_t pollMs = 10000;   // getDevSta interval
   uint16_t chunk = 150;      // max payload bytes per frame
+  uint8_t proto = 0;         // 0 auto (v2 like the vendor app, v1 fallback), 1 = v1 plaintext only, 2 = v2 AES only
 };
 
 class Client {
@@ -33,6 +34,7 @@ class Client {
 
   bool connected() const { return connected_; }
   bool enabled() const { return enabled_; }
+  uint16_t protocolVersion() const { return version_; }
   void setEnabled(bool on);                 // release the controller for the phone app (single BLE link!)
   void pauseFor(uint32_t ms);               // temporary release
   String peerName() const { return peerName_; }
@@ -71,6 +73,9 @@ class Client {
  private:
   struct Req { String method; Doc params; ReplyCb cb; uint32_t timeout; String msgId; uint32_t deadline = 0; };
   bool connectNow();
+  bool fallback(const String& why);   // auto mode: switch v2<->v1 once
+  uint16_t version_ = 2;
+  bool fellBack_ = false;
   void onMessage(uint16_t ver, const String& text);
   void pump();
   void log(const char* lvl, const String& m) { if (onLog) onLog(lvl, m); }

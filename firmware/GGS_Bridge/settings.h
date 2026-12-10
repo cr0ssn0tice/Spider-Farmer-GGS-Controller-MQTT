@@ -17,6 +17,7 @@ struct Settings {
   String ggsAddress;                   // optional fixed BLE address of the controller (empty = discover)
   String ggsName = "SF-GGS-CB";
   uint32_t pollMs = 10000;
+  uint8_t proto = 0;                   // 0 auto (v2, v1 fallback), 1 v1 plaintext, 2 v2 AES
   uint8_t links = LINK_MQTT;           // LINK_MQTT | LINK_ZIGBEE
   String tzName = "Europe/Berlin";
   String tzPosix = "CET-1CEST,M3.5.0,M10.5.0/3";

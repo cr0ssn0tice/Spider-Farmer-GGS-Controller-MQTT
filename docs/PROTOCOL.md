@@ -20,7 +20,7 @@ Reference implementations that produce byte-identical frames:
 
 No Device Information service is present; the firmware version is only available through `getSysSta`.
 
-## 2. Frame format (version 1, plaintext)
+## 2. Frame format
 
 All integers are big endian.
 
@@ -29,8 +29,8 @@ offset size field
 0      2    magic          0xAAAA
 2      2    type           0x0003
 4      2    len            frame_length - 8
-6      2    version        1 = plaintext JSON   (2 = AES-128-CBC, used by the vendor app – NOT needed)
-8      2    msg_crc        CRC-16/Modbus over the complete JSON message (all chunks)
+6      2    version        1 = plaintext JSON, 2 = AES-128-CBC encrypted JSON (see §2.1)
+8      2    msg_crc        CRC-16/Modbus over the complete payload (all chunks; v2: the ciphertext)
 10     4    total          length of the complete message
 14     4    offset         offset of this chunk in the message
 18     2    chunk_len
@@ -44,11 +44,37 @@ CRC-16/Modbus: poly `0xA001` (reflected `0x8005`), init `0xFFFF`, no final XOR; 
 A long message is split into chunks with the same `msg_crc`/`total`; the receiver collects chunks by
 `(version, msg_crc, total)` and verifies `msg_crc` over the reassembled message.
 
-**The controller accepts version-1 plaintext requests.** The vendor app encrypts its requests (version 2), but
-encryption is optional on the controller side and its replies are always version 1. This project therefore never
-needs – and does not ship – any key material.
+### 2.1 Version 2 – AES-128-CBC
 
-### Example: `getDevSta` request (one frame)
+The vendor app encrypts its requests:
+
+| Item | Value |
+|---|---|
+| Cipher | AES-128-CBC, PKCS#7 padding, **static** key and IV (no key exchange, no per-device secret) |
+| Key / IV for the GGS controller (pcode 1004) | `iVi6D24KxbrvXUuO` / `RnWokNEvKW6LcWJg` (ASCII) |
+| Other product codes | 1002, 1003, 1005, 1007, 1008 and a default – see `KEYS` in [`tools/ggs/protocol.py`](../tools/ggs/protocol.py) |
+| Payload | `AES(JSON)`; `total`, `chunk_len` and `msg_crc` refer to the **ciphertext**, which is chunked exactly like v1 |
+| Envelope | the app adds `"pcode":1004`; the tools do the same for v2 |
+
+The keys ship inside the vendor app and were first published by
+[matthias1232/spider-farmer-homeassistant](https://github.com/matthias1232/spider-farmer-homeassistant)
+(`firmware/ggs/main/ggs_ble.c`). The pcode-1004 pair was verified independently against captured app traffic and
+live on firmware 3.11. Because key and IV are fixed, equal messages produce equal ciphertext (finding S-04/S-05).
+The product code is also broadcast in the advertising data (manufacturer data, company `0xFFFF`:
+`FF FF | pcode u16 LE | flags | Wi-Fi MAC`).
+
+### 2.2 Which version to send
+
+| Firmware | v1 requests | v2 requests | Replies |
+|---|---|---|---|
+| 3.11 (verified live) | accepted | accepted (single and multi-frame, reads and writes) | always v1 plaintext |
+| newer | unknown | expected – the vendor app always sends v2 | – |
+
+All implementations therefore default to **`auto`**: send v2 like the app, and switch to v1 once if a v2 request
+gets no reply or a write does not read back. v2 replies, should a firmware ever send them, are decrypted with every
+known key. Force a version with `--proto v1|v2` (CLI), `set ggs.proto v1|v2|auto` (bridge) or the web app settings.
+
+### Example: `getDevSta` request (v1, one frame)
 
 ```
 aaaa 0003 0042 0001 1bad 00000034 00000000 0034

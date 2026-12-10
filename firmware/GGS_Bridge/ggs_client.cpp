@@ -21,6 +21,7 @@ static void notifyCb(NimBLERemoteCharacteristic*, uint8_t* data, size_t len, boo
 
 void Client::begin(const ClientConfig& cfg) {
   cfg_ = cfg;
+  version_ = cfg.proto == 1 ? 1 : 2;
   g_client = this;
   rxq_ = xQueueCreate(64, sizeof(RxChunk));
   NimBLEDevice::init("");
@@ -116,8 +117,12 @@ void Client::loop() {
 
   if (inflight_ && int32_t(now - inflight_->deadline) > 0) {
     auto r = std::move(inflight_);
-    log("warn", "timeout: " + r->method);
-    if (r->cb) r->cb(false, nullptr, "timeout");
+    if (fallback("no reply to " + r->method)) {
+      queue_.push_front(std::move(*r));          // retry the same request with the other encoding
+    } else {
+      log("warn", "timeout: " + r->method);
+      if (r->cb) r->cb(false, nullptr, "timeout");
+    }
   }
   if (now - lastPoll_ >= cfg_.pollMs && queue_.size() < 4) {
     lastPoll_ = now;
@@ -157,9 +162,10 @@ void Client::pump() {
   msg["msgId"] = r.msgId;
   msg["pid"] = pid_;
   msg["uid"] = uid_;
+  if (version_ == 2) msg["pcode"] = reasm_.pcode;
   if (r.params) msg["params"] = r.params->as<JsonVariantConst>();
   String js; serializeJson(msg, js);
-  for (auto& f : buildFrames(js, cfg_.chunk)) {
+  for (auto& f : buildFrames(js, cfg_.chunk, version_, reasm_.pcode)) {
     if (!tx_->writeValue(f.data(), f.size(), true)) {
       auto rr = std::move(inflight_);
       log("err", "write failed: " + rr->method);
@@ -171,7 +177,7 @@ void Client::pump() {
 }
 
 void Client::onMessage(uint16_t ver, const String& text) {
-  if (ver > 1) { log("warn", "encrypted (v2) message ignored"); return; }
+  if (!text.length()) { log("warn", "v" + String(ver) + " message could not be decrypted"); return; }
   auto doc = std::make_shared<JsonDocument>();
   if (deserializeJson(*doc, text)) { log("warn", "unparsable message"); return; }
   JsonObject o = doc->as<JsonObject>();
@@ -221,6 +227,14 @@ static void storeBlock(JsonDocument& config, const std::vector<String>& kp, Json
 
 static String joinPath(const std::vector<String>& kp) { String s; for (auto& k : kp) { if (s.length()) s += '.'; s += k; } return s; }
 
+bool Client::fallback(const String& why) {
+  if (cfg_.proto != 0 || fellBack_) return false;
+  fellBack_ = true;
+  version_ = 3 - version_;
+  log("warn", "switching to protocol v" + String(version_) + ": " + why);
+  return true;
+}
+
 void Client::updateBlock(const std::vector<String>& keyPath, MutateFn mutate, ReplyCb cb, bool createIfEmpty) {
   if (keyPath.empty()) { if (cb) cb(false, nullptr, "empty keyPath"); return; }
   const String name = keyPath.back();
@@ -240,16 +254,20 @@ void Client::updateBlock(const std::vector<String>& keyPath, MutateFn mutate, Re
     if (a == b) { storeBlock(config, keyPath, blk); if (cb) cb(true, cur, "unchanged"); return; }
     JsonDocument sp; JsonArray k2 = sp["keyPath"].to<JsonArray>(); for (auto& k : keyPath) k2.add(k);
     sp[name] = next->as<JsonVariantConst>();
-    request("setConfigField", sp.as<JsonVariantConst>(), [this, keyPath, name, next, cb](bool ok, Doc, const String& err) {
+    request("setConfigField", sp.as<JsonVariantConst>(), [this, keyPath, name, next, cb, mutate, createIfEmpty](bool ok, Doc, const String& err) {
       if (!ok) { if (cb) cb(false, nullptr, "write failed: " + err); return; }
       JsonDocument rp; JsonArray k3 = rp["keyPath"].to<JsonArray>(); for (auto& k : keyPath) k3.add(k);
-      request("getConfigField", rp.as<JsonVariantConst>(), [this, keyPath, name, next, cb](bool ok, Doc back, const String& err) {
+      request("getConfigField", rp.as<JsonVariantConst>(), [this, keyPath, name, next, cb, mutate, createIfEmpty](bool ok, Doc back, const String& err) {
         if (!ok) { if (cb) cb(false, nullptr, "readback failed: " + err); return; }
         JsonVariantConst got = (*back)["data"][name];
         String want, have; serializeJson(*next, want); serializeJson(got, have);
         storeBlock(config, keyPath, got);
         if (onConfig) onConfig(joinPath(keyPath));
         const bool same = want == have;
+        if (!same && fallback("write " + joinPath(keyPath) + " was not applied")) {
+          updateBlock(keyPath, mutate, cb, createIfEmpty);   // once more with the other encoding
+          return;
+        }
         log(same ? "ok" : "warn", "write " + joinPath(keyPath) + (same ? " confirmed" : " NOT confirmed by readback"));
         if (cb) cb(same, back, same ? String() : String("readback differs"));
       });

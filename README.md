@@ -48,7 +48,7 @@ provisioning, debug, erase) are blocked in every component.
 
 ```mermaid
 flowchart LR
-    GGS["GGS controller<br/>SF-GGS-CB"] <-- "BLE GATT 0x00FF<br/>v1 JSON frames" --> C6["ESP32-C6<br/>GGS Bridge"]
+    GGS["GGS controller<br/>SF-GGS-CB"] <-- "BLE GATT 0x00FF<br/>JSON frames (v2 AES / v1)" --> C6["ESP32-C6<br/>GGS Bridge"]
     C6 <-- "Wi-Fi / MQTT" --> Broker[(MQTT broker)]
     C6 <-- "802.15.4 / Zigbee 3.0" --> Coord["Zigbee coordinator<br/>Z2M / ZHA"]
     Broker --> HA[Home Assistant / Node-RED / Loxone]
@@ -148,11 +148,12 @@ Everything the controller exposes is supported; the bridge announces only what i
 ## Protocol in a nutshell
 
 ```
-AA AA | 00 03 | len | ver=1 | CRC16(msg) | total | offset | chunk_len | JSON chunk | CRC16(frame)
+AA AA | 00 03 | len | ver (1 plain / 2 AES) | CRC16(payload) | total | offset | chunk_len | chunk | CRC16(frame)
 ```
 
 - GATT service `0x00FF`: write `FF02`, notify `FF01`; no pairing; one connection at a time
-- plaintext JSON requests are accepted (the vendor app's encryption is optional) – no keys required or included
+- requests are sent like the vendor app (**v2, AES-128-CBC with the public static product key**) with automatic fallback
+  to plaintext v1 – both verified on firmware 3.11, so newer firmware that might insist on encryption stays controllable
 - `getDevSta`, `getSysSta`, `getConfigFile`, `getConfigField`, `getAlarmLog`, `setConfigField`, `setDevTimezone`
 - `setConfigField` **replaces whole blocks** → always read-modify-write-verify
 
@@ -160,7 +161,8 @@ Full specification: [docs/PROTOCOL.md](docs/PROTOCOL.md) · [docs/COMMANDS.md](d
 
 ## Privacy and security
 
-- **No personal data in this repository.** No MAC addresses, device or account ids, keys, captures or backups.
+- **No personal data in this repository.** No MAC addresses, device or account ids, personal
+  credentials, captures or backups (the only key in the code is the vendor's public, product-wide v2 key).
   `.gitignore`, a pre-commit hook and a CI job (`scripts/leak_scan.py`) guard against accidental leaks.
 - **Credentials live only on the ESP32** (NVS) or in a git-ignored `secrets.h`.
 - The controller itself has no BLE authentication – anyone in radio range can control it. Read

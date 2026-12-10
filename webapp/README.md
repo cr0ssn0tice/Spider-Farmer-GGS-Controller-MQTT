@@ -61,10 +61,10 @@ Gesperrt, auch in der Konsole: OTA/Firmware, Reset, Bind/Unbind/Pairing, WLAN-Ei
 Der Grow-Plan wird nur angezeigt, nicht geschrieben.
 
 ## Technik
-- Protokoll v1 (Klartext-JSON in CRC16-gerahmten Fragmenten). Der Controller nimmt v1 an, deshalb braucht
-  die App **keinen** AES-Schlüssel.
+- Protokoll v2 wie die Hersteller-App (AES-128-CBC mit dem öffentlichen, produktweiten Schlüssel, `js/aes.js`)
+  mit automatischem Fallback auf v1 (Klartext-JSON). Einstellbar unter *Einstellungen → Protokoll*.
 - Fragmentgröße 150 Byte (einstellbar 60/100/150/400). Größere Writes würde der Browser als „Long Write“
   senden, und die ignoriert der Controller.
-- Dateien: `js/protocol.js` (Rahmen, CRC, Reassembler), `js/ble.js` (Web Bluetooth), `js/sim.js` (Simulator),
+- Dateien: `js/protocol.js` (Rahmen v1/v2, CRC, Reassembler), `js/aes.js` (AES-128-CBC), `js/ble.js` (Web Bluetooth), `js/sim.js` (Simulator),
   `js/catalog.js` (Geräte und Felder), `js/scene.js` (3D), `js/app.js` (Oberfläche), `api.php` / `server.py` (Backups).
 - three.js r170 (MIT), siehe `vendor/LICENSE-three.txt`.

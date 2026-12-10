@@ -2,15 +2,16 @@
 
 These observations come from black-box testing of a controller owned by the author, over BLE only.
 They matter for everyone who runs the controller: **anyone within Bluetooth range can read and change its
-configuration.** Details that would directly enable damage (crash triggers, key material) are intentionally
-left out.
+configuration.** Details that would directly enable damage (crash triggers) are intentionally left out. The v2 key
+is already public and product-wide; it is documented in [PROTOCOL.md](PROTOCOL.md#21-version-2--aes-128-cbc).
 
 | ID | Observation | Impact |
 |---|---|---|
 | S-01 | No pairing or bonding; any central can connect and subscribe | anyone in range has full access |
 | S-02 | After subscribing, the controller pushes status including network details and account/device ids | information disclosure |
 | S-03 | Advertising contains device identifiers and state flags | passive tracking |
-| S-04 | The vendor app's request encryption uses a product-wide static key and IV | no confidentiality against anyone who has the app |
+| S-04 | The vendor app's request encryption uses a product-wide static key and IV | no confidentiality against anyone who has the app (key: [PROTOCOL.md](PROTOCOL.md#21-version-2--aes-128-cbc)) |
+| S-05 | Fixed IV – identical requests give identical ciphertext | request types recognisable without the key |
 | S-06 | Integrity only via CRC-16, no message authentication | commands can be forged |
 | S-07 | Replies are always plaintext | – |
 | S-08 | Self-built `setConfigField` commands are executed | remote control without credentials |

@@ -1,7 +1,7 @@
 // GGS Bridge – Spider Farmer GGS controller  <->  MQTT (Wi-Fi) and Zigbee 3.0, on one ESP32-C6.
 // https://github.com/cr0ssn0tice/Spider-Farmer-GGS-Controller-MQTT        (c) cr0'  – MIT license
 //
-// BLE (NimBLE central) talks to the controller with the plaintext v1 protocol (docs/PROTOCOL.md).
+// BLE (NimBLE central) talks to the controller with protocol v2 (AES, like the vendor app) or v1 plaintext (docs/PROTOCOL.md).
 // Interfaces: MQTT + Home Assistant discovery (docs/MQTT.md), Zigbee end device + Z2M/ZHA (docs/ZIGBEE.md),
 //             serial console (115200 baud, type "help").
 //
@@ -17,7 +17,7 @@
 #include "zigbee_bridge.h"
 
 #ifndef GGS_BRIDGE_VERSION
-#define GGS_BRIDGE_VERSION "2.0.0"
+#define GGS_BRIDGE_VERSION "2.1.0"
 #endif
 
 static ggs::Client client;
@@ -32,7 +32,7 @@ static void help() {
       "  show                      current settings (secrets masked)\n"
       "  set <key> <value>         wifi.ssid wifi.pass mqtt.host mqtt.port mqtt.user mqtt.pass mqtt.base\n"
       "                            links (mqtt | zigbee | mqtt,zigbee)  ha.discovery ha.prefix name\n"
-      "                            ggs.name ggs.address ggs.poll(s) tz.name tz.posix ntp time.auto\n"
+      "                            ggs.name ggs.address ggs.poll(s) ggs.proto(auto|v1|v2) tz.name tz.posix ntp time.auto\n"
       "  save | reboot             store settings in NVS | restart\n"
       "  status                    link status and live values\n"
       "  zigbee-leave              leave the Zigbee network (re-pair afterwards)\n"
@@ -84,6 +84,7 @@ void setup() {
   cc.namePrefix = settings.ggsName;
   cc.address = settings.ggsAddress;
   cc.pollMs = settings.pollMs;
+  cc.proto = settings.proto;
   client.onLog = [](const String& lvl, const String& m) {
     Serial.println("[ggs] " + lvl + ": " + m);
     if (settings.links & LINK_MQTT) mqtt.publishLog(lvl, m);

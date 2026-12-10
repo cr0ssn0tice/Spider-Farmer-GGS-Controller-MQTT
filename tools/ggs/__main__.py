@@ -11,7 +11,7 @@
     python -m ggs raw '{"method":"getDevSta"}'
     python -m ggs sniff [--seconds 60] [--hex]          (print every notification)
 
-Options: --address <BLE address> (otherwise the strongest "SF-GGS-CB" is used), --chunk <bytes>.
+Options: --address <BLE address> (otherwise the strongest "SF-GGS-CB" is used), --chunk <bytes>, --proto auto|v1|v2.
 Write commands are throttled to 1/s. Methods for OTA, reset, pairing, Wi-Fi, debug and erase are blocked.
 """
 from __future__ import annotations
@@ -45,7 +45,8 @@ async def main(a: argparse.Namespace) -> int:
             print(f"{dev.address}  {rssi:>4} dBm  {dev.name}")
         return 0
 
-    async with GGSClient(a.address, a.chunk) as c:
+    async with GGSClient(a.address, a.chunk, proto=a.proto) as c:
+        c.on_info = lambda s: print(f"# {s}", file=sys.stderr)
         if a.cmd == "state":
             jdump(await c.dev_state())
         elif a.cmd == "sys":
@@ -116,6 +117,8 @@ def cli() -> None:
     ap = argparse.ArgumentParser(prog="ggs", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--address", help="BLE address (default: auto-discover SF-GGS-CB)")
     ap.add_argument("--chunk", type=int, default=150, help="payload bytes per frame (default 150)")
+    ap.add_argument("--proto", choices=("auto", "v1", "v2"), default="auto",
+                    help="request encoding: v1 plaintext, v2 AES like the vendor app, auto (default) = v2 with v1 fallback")
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("scan"); sp.add_parser("state"); sp.add_parser("sys")
     p = sp.add_parser("config"); p.add_argument("path", nargs="?")

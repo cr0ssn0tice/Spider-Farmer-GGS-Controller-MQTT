@@ -60,7 +60,7 @@ address; `set ggs.address …` exists only for setups with several controllers i
 | Command | Meaning |
 |---|---|
 | `help`, `show`, `status` | help, settings, link status + live state |
-| `set <key> <value>`, `save`, `reboot` | configuration |
+| `set <key> <value>`, `save`, `reboot` | configuration (`ggs.proto auto\|v1\|v2` selects the request encoding, default `auto`) |
 | `zigbee-leave` | leave the Zigbee network (re-pair) |
 | `erase-settings` | delete the bridge settings (the controller is not touched) |
 | `power light on`, `level fan 6`, `get device.fan`, `set target.temp.targetDay 25` … | controller commands, see [COMMANDS.md](COMMANDS.md) |
@@ -75,7 +75,8 @@ permanently with `ble off`.
 
 ```
 GGS_Bridge.ino      setup/loop, serial console
-ggs_protocol.*      framing, CRC-16/Modbus, stream reassembler, method block list
+ggs_protocol.*      framing v1/v2, CRC-16/Modbus, stream reassembler, method block list
+ggs_aes.*           AES-128-CBC + static product keys for protocol v2
 ggs_client.*        NimBLE central, request queue (1 in flight, writes ≤ 1/s), safe write, caches
 ggs_commands.*      command language shared by MQTT, Zigbee and console
 mqtt_bridge.*       Wi-Fi, MQTT topics, Home Assistant discovery, NTP → controller clock

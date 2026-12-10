@@ -53,6 +53,25 @@ def test_blocklist_and_blocks():
     assert block_of(["target", "temp", "targetDay"]) == ["target"]
 
 
+def test_aes_fips197():
+    from ggs import aes
+    k = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+    assert aes.encrypt_block(k, bytes.fromhex("00112233445566778899aabbccddeeff")).hex() == "69c4e0d86a7b0430d8cdb78070b4c55a"
+
+
+def test_v2_roundtrip():
+    from ggs.protocol import decrypt
+    msg = '{"method":"getDevSta","msgId":"1","pid":"","uid":"","pcode":1004,"pad":"' + "x" * 300 + '"}'
+    for chunk in (60, 150, 400):
+        frames = build_frames(msg, chunk, version=2)
+        assert all(f[6:8] == b"\x00\x02" for f in frames)
+        assert msg.encode() not in b"".join(frames)              # really encrypted
+        r = Reassembler()
+        assert r.feed(b"".join(frames)) == [(2, msg)]
+    # deterministic (static key + IV): the first block equals the one the vendor app sends for getDevSta
+    assert decrypt(build_frames(msg, 999, version=2)[0][20:-2]) == (1004, msg.encode())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

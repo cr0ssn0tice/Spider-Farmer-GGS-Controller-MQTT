@@ -1,8 +1,11 @@
-"""GGS BLE framing (protocol v1, plaintext JSON) – see docs/PROTOCOL.md.
+"""GGS BLE framing – see docs/PROTOCOL.md.
 
 Frame (big endian):
-    AA AA | 00 03 | len=frame_len-8 (u16) | version (u16, 1) | CRC16/Modbus(message) (u16)
+    AA AA | 00 03 | len=frame_len-8 (u16) | version (u16) | CRC16/Modbus(payload) (u16)
     | total (u32) | offset (u32) | chunk_len (u16) | chunk | CRC16/Modbus(frame[:-2]) (u16)
+
+version 1: payload = UTF-8 JSON
+version 2: payload = AES-128-CBC/PKCS#7(JSON) with the static per-product key/IV of the vendor app
 """
 from __future__ import annotations
 
@@ -11,11 +14,45 @@ import struct
 import time
 from dataclasses import dataclass, field
 
+from . import aes
+
 HEADER = 20
 SERVICE_UUID = "000000ff-0000-1000-8000-00805f9b34fb"
 NOTIFY_UUID = "0000ff01-0000-1000-8000-00805f9b34fb"
 WRITE_UUID = "0000ff02-0000-1000-8000-00805f9b34fb"
 NAME_PREFIX = "SF-GGS-CB"
+
+# Static AES-128 key/IV per Spider Farmer product code (pcode), shipped in the vendor app.
+# Publicly documented by github.com/matthias1232/spider-farmer-homeassistant (firmware/ggs/main/ggs_ble.c);
+# the pcode-1004 pair was verified independently against captured app traffic. These are product-wide
+# constants – identical on every device – not per-user secrets.
+GGS_PCODE = 1004
+KEYS: dict[int, tuple[bytes, bytes]] = {
+    1004: (b"iVi6D24KxbrvXUuO", b"RnWokNEvKW6LcWJg"),   # GGS controller (SF-GGS-CB)
+    1002: (b"mKli62mtym9j6Odi", b"h411AfTnVVusvsjE"),
+    1003: (b"lVIlATSlxaS1btfd", b"84Rf7SUkinfvxNlc"),
+    1005: (b"BkJu61kLt3afuogT", b"2AKVNUbU4mvU3Elt"),
+    1007: (b"FIUz0N1xrmaaso61", b"75YdgtITdMfiyS5x"),
+    1008: (b"v04Y436txRWeHd6w", b"2pci13UbdjPR1blE"),
+    0: (b"bt3MSw3YDM0gRdEP", b"J4G0M9dX1f1v3fXr"),
+}
+
+
+def encrypt(message: bytes, pcode: int = GGS_PCODE) -> bytes:
+    key, iv = KEYS[pcode]
+    return aes.cbc_encrypt(key, iv, message)
+
+
+def decrypt(payload: bytes, prefer: int = GGS_PCODE) -> tuple[int, bytes] | None:
+    """Tries the preferred key first, then all others. Returns (pcode, json bytes) or None."""
+    for pc in [prefer] + [k for k in KEYS if k != prefer]:
+        if pc not in KEYS:
+            continue
+        pt = aes.cbc_decrypt(*KEYS[pc], payload)
+        if pt and pt[:1] in (b"{", b"["):
+            return pc, pt
+    return None
+
 
 # never sent by these tools (firmware update, reset, pairing, Wi-Fi provisioning, debug, erase …)
 _BLOCKED_FRAGMENTS = ("ota", "upgrade", "update_fw", "reset", "factory", "bind", "pair", "wifi", "netcfg",
@@ -36,15 +73,20 @@ def crc16modbus(data: bytes, crc: int = 0xFFFF) -> int:
     return crc
 
 
-def build_frames(message: dict | str | bytes, chunk: int = 150) -> list[bytes]:
+def build_frames(message: dict | str | bytes, chunk: int = 150, version: int = 1, pcode: int = GGS_PCODE) -> list[bytes]:
+    """Frames a message. version 2 encrypts it first (the ciphertext is then chunked like plaintext)."""
     if isinstance(message, dict):
         message = json.dumps(message, separators=(",", ":"))
     msg = message.encode() if isinstance(message, str) else message
+    if version == 2:
+        msg = encrypt(msg, pcode)
+    elif version != 1:
+        raise ValueError("version must be 1 or 2")
     mcrc = crc16modbus(msg)
     frames = []
     for off in range(0, len(msg), chunk):
         part = msg[off:off + chunk]
-        head = struct.pack(">HHHHHIIH", 0xAAAA, 0x0003, HEADER + len(part) + 2 - 8, 1, mcrc, len(msg), off, len(part))
+        head = struct.pack(">HHHHHIIH", 0xAAAA, 0x0003, HEADER + len(part) + 2 - 8, version, mcrc, len(msg), off, len(part))
         body = head + part
         frames.append(body + struct.pack(">H", crc16modbus(body)))
     return frames
@@ -83,10 +125,11 @@ class _Group:
 class Reassembler:
     """Feeds raw notification bytes, yields (version, text|None). Handles split/joined frames and bare JSON."""
 
-    def __init__(self) -> None:
+    def __init__(self, pcode: int = GGS_PCODE) -> None:
         self.buf = b""
         self.groups: dict[tuple, _Group] = {}
         self.frames = self.crc_errors = self.encrypted = 0
+        self.pcode = pcode          # key that last decrypted a v2 message
 
     def feed(self, data: bytes) -> list[tuple[int, str | None]]:
         self.buf += bytes(data)
@@ -136,8 +179,16 @@ class Reassembler:
                 if crc16modbus(bytes(g.data)) != mcrc:
                     self.crc_errors += 1
                     continue
-                if ver != 1:
+                if ver == 2:
                     self.encrypted += 1
+                    d = decrypt(bytes(g.data), self.pcode)
+                    if d is None:
+                        out.append((ver, None))
+                        continue
+                    self.pcode = d[0]
+                    out.append((ver, d[1].decode("utf-8", "replace")))
+                    continue
+                if ver != 1:
                     out.append((ver, None))
                     continue
                 out.append((ver, g.data.decode("utf-8", "replace")))

@@ -15,10 +15,20 @@ static inline void be32(uint8_t* p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16
 static inline uint16_t rd16(const uint8_t* p) { return (uint16_t(p[0]) << 8) | p[1]; }
 static inline uint32_t rd32(const uint8_t* p) { return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3]; }
 
-std::vector<std::vector<uint8_t>> buildFrames(const String& json, size_t chunk) {
+std::vector<std::vector<uint8_t>> buildFrames(const String& json, size_t chunk, uint16_t version, uint16_t pcode) {
   std::vector<std::vector<uint8_t>> out;
   const uint8_t* msg = reinterpret_cast<const uint8_t*>(json.c_str());
-  const size_t len = json.length();
+  size_t len = json.length();
+  std::vector<uint8_t> cipher;
+  if (version == 2) {
+    const ProductKey* k = productKey(pcode);
+    if (!k) k = productKey(kGgsPcode);
+    cipher = aesCbcEncrypt(reinterpret_cast<const uint8_t*>(k->key), reinterpret_cast<const uint8_t*>(k->iv), msg, len);
+    msg = cipher.data();
+    len = cipher.size();
+  } else {
+    version = 1;
+  }
   const uint16_t msgCrc = crc16modbus(msg, len);
   if (chunk == 0) chunk = 150;
   for (size_t off = 0; off < len; off += chunk) {
@@ -27,7 +37,7 @@ std::vector<std::vector<uint8_t>> buildFrames(const String& json, size_t chunk) 
     be16(&f[0], 0xAAAA);
     be16(&f[2], 0x0003);
     be16(&f[4], uint16_t(f.size() - 8));
-    be16(&f[6], 1);
+    be16(&f[6], version);
     be16(&f[8], msgCrc);
     be32(&f[10], uint32_t(len));
     be32(&f[14], uint32_t(off));
@@ -105,7 +115,25 @@ void Reassembler::process() {
       Group done = std::move(*g);
       groups_.erase(groups_.begin() + (g - groups_.data()));
       if (crc16modbus(done.data.data(), done.len) != done.crc) { crcErrors++; continue; }
-      if (done.version != 1) { encrypted++; handler_(done.version, String()); continue; }
+      if (done.version == 2) {
+        encrypted++;
+        std::vector<uint8_t> pt;
+        bool ok = false;
+        const ProductKey* first = productKey(pcode);
+        for (size_t i = 0; i <= kProductKeyCount && !ok; i++) {
+          const ProductKey* k = i == 0 ? first : &kProductKeys[i - 1];
+          if (!k || (i > 0 && k == first)) continue;
+          ok = aesCbcDecrypt(reinterpret_cast<const uint8_t*>(k->key), reinterpret_cast<const uint8_t*>(k->iv),
+                             done.data.data(), done.len, pt) && !pt.empty() && (pt[0] == '{' || pt[0] == '[');
+          if (ok) pcode = k->pcode;
+        }
+        if (!ok) { undecryptable++; handler_(2, String()); continue; }
+        String s; s.reserve(pt.size());
+        for (auto c : pt) s += char(c);
+        handler_(2, s);
+        continue;
+      }
+      if (done.version != 1) { handler_(done.version, String()); continue; }
       String s; s.reserve(done.len);
       for (auto c : done.data) s += char(c);
       handler_(1, s);

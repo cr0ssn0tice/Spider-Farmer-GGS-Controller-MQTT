@@ -30,7 +30,15 @@ async def discover(timeout: float = 8.0, prefix: str = NAME_PREFIX):
 
 class GGSClient:
     def __init__(self, address: str | None = None, chunk: int = 150, on_message: Callable[[dict], None] | None = None,
-                 on_raw: Callable[[str, bytes], None] | None = None) -> None:
+                 on_raw: Callable[[str, bytes], None] | None = None, proto: str = "auto") -> None:
+        """proto: "v1" plaintext, "v2" AES (like the vendor app) or "auto" – v2 first (what the vendor app
+        sends, accepted by every firmware seen so far), v1 when v2 gets no reply or a write does not read back."""
+        if proto not in ("auto", "v1", "v2"):
+            raise ValueError("proto must be auto, v1 or v2")
+        self.proto = proto
+        self.version = 1 if proto == "v1" else 2
+        self.on_info: Callable[[str], None] | None = None
+        self.fell_back = False
         self.address = address
         self.chunk = chunk
         self.on_message = on_message
@@ -91,9 +99,26 @@ class GGSClient:
         self.last_id = mid
         return str(mid)
 
+    def _fallback(self, why: str) -> bool:
+        if self.proto == "auto" and not self.fell_back:
+            self.fell_back = True
+            self.version = 3 - self.version
+            if self.on_info:
+                self.on_info(f"switching to protocol v{self.version}: {why}")
+            return True
+        return False
+
     async def request(self, method: str, params: Any = None, timeout: float = 12.0) -> dict:
         if is_blocked(method):
             raise GGSError(f"method {method} is blocked by this tool")
+        try:
+            return await self._request(method, params, timeout)
+        except asyncio.TimeoutError:
+            if self._fallback(f"no reply to v{self.version} {method}"):
+                return await self._request(method, params, timeout)
+            raise GGSError(f"{method}: no reply within {timeout:.0f} s") from None
+
+    async def _request(self, method: str, params: Any, timeout: float) -> dict:
         async with self.lock:
             if method.startswith("set"):
                 wait = 1.0 - (time.monotonic() - self.last_set)
@@ -101,11 +126,13 @@ class GGSClient:
                     await asyncio.sleep(wait)
                 self.last_set = time.monotonic()
             msg = {"method": method, "msgId": self._msg_id(), "pid": self.pid, "uid": self.uid}
+            if self.version == 2:
+                msg["pcode"] = self.reasm.pcode
             if params is not None:
                 msg["params"] = params
             fut = asyncio.get_running_loop().create_future()
             self.pending[msg["msgId"]] = fut
-            for f in build_frames(msg, self.chunk):
+            for f in build_frames(msg, self.chunk, self.version, self.reasm.pcode):
                 if self.on_raw:
                     self.on_raw("tx", f)
                 await self.ble.write_gatt_char(WRITE_UUID, f, response=True)
@@ -142,6 +169,9 @@ class GGSClient:
             return cur
         await self.request("setConfigField", {"keyPath": key_path, key_path[-1]: new})
         back = await self.get_field(key_path)
+        if back != new and self._fallback(f"v{self.version} write was not applied"):
+            await self.request("setConfigField", {"keyPath": key_path, key_path[-1]: new})
+            back = await self.get_field(key_path)
         if back != new:
             raise GGSError(f"readback of {'/'.join(key_path)} differs – controller rejected the change")
         return back

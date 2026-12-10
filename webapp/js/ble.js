@@ -20,6 +20,10 @@ export class GGSConnection extends Emitter {
     this.chunk = Number(localStorage.getItem("ggs.chunk") || 150);
     this.lastSet = 0;
     this.connected = false;
+    // "auto" (default): v2 like the vendor app, one fallback to v1 if v2 stays unanswered; "v1" / "v2" fixed
+    this.proto = localStorage.getItem("ggs.proto") || "auto";
+    this.version = this.proto === "v1" ? 1 : 2;
+    this.fellBack = false;
   }
 
   static supported() { return !!(navigator.bluetooth && window.isSecureContext); }
@@ -69,7 +73,7 @@ export class GGSConnection extends Emitter {
     const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
     this.emit("raw", "rx", bytes);
     for (const m of this.reasm.feed(bytes)) {
-      if (m.text == null) { this.emit("log", "warn", `v${m.version}-Nachricht (verschlüsselt) ignoriert`); continue; }
+      if (m.text == null) { this.emit("log", "warn", `v${m.version}-Nachricht nicht entschlüsselbar – ignoriert`); continue; }
       let obj;
       try { obj = JSON.parse(m.text); } catch { this.emit("log", "warn", "Unlesbare Nachricht"); continue; }
       if (obj.uid) this.uid = obj.uid;
@@ -81,12 +85,25 @@ export class GGSConnection extends Emitter {
   }
 
   // Sends one request, resolves with the reply that carries the same msgId.
-  request(method, params, { timeout = 12000 } = {}) {
+  request(method, params, opts = {}) {
+    return this._request(method, params, opts).catch((e) => {
+      if (/^Timeout/.test(e.message) && this.proto === "auto" && !this.fellBack) {
+        this.fellBack = true;
+        this.version = 3 - this.version;
+        this.emit("log", "warn", `Keine Antwort – wechsle auf Protokoll v${this.version}`);
+        return this._request(method, params, opts);
+      }
+      throw e;
+    });
+  }
+
+  _request(method, params, { timeout = 12000 } = {}) {
     if (isBlocked(method)) return Promise.reject(new Error(`Methode ${method} ist gesperrt`));
     if (!this.connected) return Promise.reject(new Error("Nicht verbunden"));
-    const msg = { method, msgId: newMsgId(), pid: this.pid, uid: this.uid };
-    if (params !== undefined) msg.params = params;
     const run = async () => {
+      const msg = { method, msgId: newMsgId(), pid: this.pid, uid: this.uid };
+      if (this.version === 2) msg.pcode = this.reasm.pcode;
+      if (params !== undefined) msg.params = params;
       if (method.startsWith("set")) {                       // max. 1 write command per second
         const wait = 1000 - (Date.now() - this.lastSet);
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -96,7 +113,7 @@ export class GGSConnection extends Emitter {
         const timer = setTimeout(() => { this.pending.delete(msg.msgId); reject(new Error(`Timeout: ${method}`)); }, timeout);
         this.pending.set(msg.msgId, { resolve, reject, timer });
       });
-      for (const f of buildFrames(msg, this.chunk)) {
+      for (const f of buildFrames(msg, this.chunk, this.version, this.reasm.pcode)) {
         this.emit("raw", "tx", f);
         await this.tx.writeValueWithResponse(f);
       }
