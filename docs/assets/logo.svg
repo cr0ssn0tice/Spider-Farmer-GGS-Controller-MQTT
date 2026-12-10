@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="GGS Bridge logo by cr0'">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1f24"/>
+      <stop offset="1" stop-color="#0d0f12"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4ea43a"/>
+      <stop offset="1" stop-color="#9be15d"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f26a21"/>
+      <stop offset="1" stop-color="#ffb347"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="55.5" fill="none" stroke="#2c333b"/>
+  <!-- signal arcs (BLE / Zigbee / MQTT) -->
+  <g fill="none" stroke="url(#ring)" stroke-linecap="round" stroke-width="10">
+    <path d="M70 92 a78 78 0 0 1 116 0"/>
+    <path d="M88 112 a52 52 0 0 1 80 0" opacity=".8"/>
+  </g>
+  <!-- leaf -->
+  <path d="M128 214 C 74 184 70 140 128 104 C 186 140 182 184 128 214 Z" fill="url(#leaf)"/>
+  <path d="M128 208 L128 118" stroke="#1d3d16" stroke-width="5" stroke-linecap="round"/>
+  <path d="M128 176 L104 152 M128 160 L152 136 M128 192 L150 172" stroke="#1d3d16" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="128" cy="132" r="9" fill="#f26a21" stroke="#0d0f12" stroke-width="4"/>
+</svg>

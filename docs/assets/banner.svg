@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="GGS Bridge – local BLE, MQTT and Zigbee control for the Spider Farmer GGS controller. Developed by cr0'">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14181d"/>
+      <stop offset=".6" stop-color="#0f1215"/>
+      <stop offset="1" stop-color="#18130f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".82" cy=".25" r=".6">
+      <stop offset="0" stop-color="#f26a21" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#f26a21" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx=".1" cy=".9" r=".55">
+      <stop offset="0" stop-color="#6cc24a" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#6cc24a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="leaf" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#4ea43a"/>
+      <stop offset="1" stop-color="#9be15d"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f26a21"/>
+      <stop offset="1" stop-color="#ffb347"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity=".035"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#grid)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#glow)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#glow2)"/>
+
+  <!-- logo mark -->
+  <g transform="translate(70 56) scale(0.82)">
+    <rect x="8" y="8" width="240" height="240" rx="56" fill="#0d0f12" stroke="#2c333b"/>
+    <g fill="none" stroke="url(#ring)" stroke-linecap="round" stroke-width="10">
+      <path d="M70 92 a78 78 0 0 1 116 0"/>
+      <path d="M88 112 a52 52 0 0 1 80 0" opacity=".8"/>
+    </g>
+    <path d="M128 214 C 74 184 70 140 128 104 C 186 140 182 184 128 214 Z" fill="url(#leaf)"/>
+    <path d="M128 208 L128 118" stroke="#1d3d16" stroke-width="5" stroke-linecap="round"/>
+    <path d="M128 176 L104 152 M128 160 L152 136 M128 192 L150 172" stroke="#1d3d16" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="128" cy="132" r="9" fill="#f26a21" stroke="#0d0f12" stroke-width="4"/>
+  </g>
+
+  <g font-family="Segoe UI, Inter, Helvetica, Arial, sans-serif">
+    <text x="310" y="132" font-size="64" font-weight="800" fill="#f2f4f6" letter-spacing="-1">GGS Bridge</text>
+    <text x="312" y="176" font-size="25" fill="#aab4bf">Local control for the Spider Farmer GGS controller — no app, no cloud</text>
+    <g font-size="17" font-weight="600">
+      <rect x="312" y="206" width="132" height="38" rx="19" fill="#1d242b" stroke="#2f3943"/>
+      <text x="378" y="231" text-anchor="middle" fill="#7cc6ff">Bluetooth LE</text>
+      <rect x="456" y="206" width="96" height="38" rx="19" fill="#1d242b" stroke="#2f3943"/>
+      <text x="504" y="231" text-anchor="middle" fill="#9be15d">MQTT</text>
+      <rect x="564" y="206" width="104" height="38" rx="19" fill="#1d242b" stroke="#2f3943"/>
+      <text x="616" y="231" text-anchor="middle" fill="#ffb347">Zigbee</text>
+      <rect x="680" y="206" width="170" height="38" rx="19" fill="#1d242b" stroke="#2f3943"/>
+      <text x="765" y="231" text-anchor="middle" fill="#e8ecef">Home Assistant</text>
+      <rect x="862" y="206" width="122" height="38" rx="19" fill="#1d242b" stroke="#2f3943"/>
+      <text x="923" y="231" text-anchor="middle" fill="#e8ecef">3D Web App</text>
+    </g>
+    <text x="1210" y="282" text-anchor="end" font-size="18" fill="#6f7a86">ESP32-C6 · reverse engineered · developed by <tspan fill="#f26a21" font-weight="700">cr0'</tspan></text>
+  </g>
+</svg>

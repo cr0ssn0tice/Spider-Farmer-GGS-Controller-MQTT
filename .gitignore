@@ -1,0 +1,41 @@
+# --- secrets: NEVER commit ---
+secrets.h
+**/secrets.h
+*.env
+.env*
+credentials*.json
+
+# --- captures, dumps, personal data ---
+*.pcap
+*.pcapng
+*.btsnoop
+btsnoop_hci.log
+*.apk
+*.xapk
+*.jsonl
+captures/
+dumps/
+private/
+webapp/backups/*
+!webapp/backups/.gitkeep
+
+# --- build output ---
+.pio/
+firmware/.pio/
+build/
+*.bin
+*.elf
+*.map
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# configuration backups (contain device/account ids)
+*backup*.json
+ggs_backup*.json

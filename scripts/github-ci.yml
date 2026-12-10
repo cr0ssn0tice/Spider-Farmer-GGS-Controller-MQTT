@@ -1,0 +1,44 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  leak-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python3 scripts/leak_scan.py --history
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python tools/tests/test_protocol.py
+  webapp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: for f in webapp/js/*.js zigbee/zigbee2mqtt/*.mjs; do node --check "$f"; done
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install "platformio>=6.2.0"
+      - run: pio run -d firmware -e xiao_esp32c6
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ggs-bridge-xiao-esp32c6
+          path: |
+            firmware/.pio/build/xiao_esp32c6/firmware.bin
+            firmware/.pio/build/xiao_esp32c6/bootloader.bin
+            firmware/.pio/build/xiao_esp32c6/partitions.bin

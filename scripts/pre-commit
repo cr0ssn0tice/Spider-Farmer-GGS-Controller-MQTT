@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks commits that look like they contain private data. Install: cp scripts/pre-commit .git/hooks/pre-commit
+python3 scripts/leak_scan.py || python scripts/leak_scan.py || { echo "pre-commit: leak scan failed – commit aborted"; exit 1; }

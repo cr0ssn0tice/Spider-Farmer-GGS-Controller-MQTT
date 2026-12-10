@@ -1,0 +1,8 @@
+# GGS Bridge – 4 MB flash (XIAO ESP32-C6 / ESP32-C6-DevKitC). Single large app (BLE + Wi-Fi + Zigbee stacks).
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+otadata,    data, ota,      0xE000,   0x2000
+app0,       app,  ota_0,    0x10000,  0x360000
+zb_storage, data, fat,      0x370000, 0x4000
+zb_fct,     data, fat,      0x374000, 0x1000
+coredump,   data, coredump, 0x375000, 0x10000
