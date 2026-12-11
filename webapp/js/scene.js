@@ -130,10 +130,6 @@ function buildTextures() {
   for (let y = 54; y < 124; y += 7) sg.fillRect(10, y, 44, 3);
   sg.fillStyle = "#f26a21"; sg.beginPath(); sg.arc(32, 26, 6, 0, 7); sg.fill();
   TEX.sensor = tex(sc);
-  // soft gradient for the light beam
-  const bc = canvas(4, 128), bg = bc.getContext("2d"), bgr = bg.createLinearGradient(0, 0, 0, 128);
-  bgr.addColorStop(0, "rgba(255,255,255,1)"); bgr.addColorStop(1, "rgba(255,255,255,0)"); bg.fillStyle = bgr; bg.fillRect(0, 0, 4, 128);
-  TEX.beam = tex(bc);
 }
 
 // =============================================================== material library
@@ -384,14 +380,27 @@ export class TentScene {
     pocket.position.set(W / 2 + 0.015, 0.95, -0.1); g.add(pocket);
     const flap = rbox(0.034, 0.05, 0.305, 0.008, M.rubber); flap.position.set(W / 2 + 0.017, 1.13, -0.1); g.add(flap);
     this.ports = {};
-    const port = (name, pos, normal, r = 0.075) => {
-      const ring = torus(r, 0.008, M.rubber); ring.position.copy(pos); ring.lookAt(pos.clone().add(normal)); g.add(ring);
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 40), M.rubber); disc.position.copy(pos).addScaledVector(normal, 0.001); disc.lookAt(pos.clone().add(normal)); g.add(disc);
+    // hoseR > 0: a hose passes through – open grommet (annulus + short rubber sleeve on both sides of the wall)
+    const port = (name, pos, normal, r = 0.075, hoseR = 0) => {
+      const look = (m, off) => { m.position.copy(pos).addScaledVector(normal, off); m.lookAt(m.position.clone().add(normal)); g.add(m); };
+      look(torus(r, 0.008, M.rubber), 0.002);
+      if (!hoseR) { look(new THREE.Mesh(new THREE.CircleGeometry(r, 40), M.rubber), 0.001); }
+      else {
+        // the wall is outer fabric + mylar 4 mm behind it: cover both faces, mirror the ring on the mylar side
+        look(new THREE.Mesh(new THREE.RingGeometry(hoseR + 0.002, r, 48), M.rubber), 0.0015);
+        const inner = new THREE.Mesh(new THREE.RingGeometry(hoseR + 0.002, r, 48), M.rubber);
+        inner.position.copy(pos).addScaledVector(normal, -0.0055); inner.lookAt(inner.position.clone().sub(normal)); g.add(inner);
+        look(torus(r, 0.007, M.rubber), -0.0065);
+        // tight drawstring collar on the inside
+        const collar = cyl(hoseR + 0.005, hoseR + 0.007, 0.018, M.rubber, 32, true);
+        collar.position.copy(pos).addScaledVector(normal, -0.015); collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal); g.add(collar);
+        look(torus(hoseR + 0.006, 0.0025, M.rubber), -0.024);
+      }
       this.ports[name] = pos;
     };
-    port("humid", P(W / 2, H - 0.22, 0.17), P(1, 0, 0), 0.06);
+    port("humid", P(W / 2, H - 0.22, 0.17), P(1, 0, 0), 0.06, 0.018);
     port("rightLow", P(W / 2, 0.42, -0.12), P(1, 0, 0));
-    port("dehum", P(-W / 2, 0.5, 0.04), P(-1, 0, 0), 0.08);
+    port("dehum", P(-W / 2, 0.5, 0.04), P(-1, 0, 0), 0.08, 0.05);
     port("exhaust", P(0.38, H - 0.2, -D / 2), P(0, 0, -1), 0.085);
     mergeStatic(g);
   }
@@ -494,11 +503,66 @@ export class TentScene {
     this.spot.shadow.mapSize.set(1024, 1024); this.spot.shadow.bias = -0.0006; this.spot.shadow.normalBias = 0.02; this.spot.shadow.radius = 6;
     this.spot.target.position.set(0, -1.4, 0); g.add(this.spot, this.spot.target);
     this.rect = new THREE.RectAreaLight(0xfff0dc, 0, 0.95, 0.42); this.rect.position.set(0, -0.012, 0); this.rect.rotation.x = -Math.PI / 2; g.add(this.rect);
-    const beamM = new THREE.MeshBasicMaterial({ map: TEX.beam, color: 0xfff3e2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.5, 1.05, 4, 1, true), beamM); beam.rotation.y = Math.PI / 4; beam.position.y = -0.55; beam.scale.set(1.25, 1, 0.55);
-    g.add(beam); this.beam = beam;
     mergeStatic(g);
+    this._lightVolume();
     this._device("light", g, "LED-Licht 1", new THREE.Vector3(0.3, 0.1, 0.2));
+  }
+
+  // Volumetric light: the LED bars light a truncated pyramid that fills the tent down to the floor. Rendered as two
+  // crossed stacks of soft slices (along x and z) that add up to a volume (weights = slice spacing, so the haze has the
+  // same density per metre in every direction); every slice fades out when seen edge-on,
+  // so no flat surface or hard edge is visible from any angle.
+  _lightVolume() {
+    const y0 = H - 0.4475, y1 = 0.03;                                  // LED plane → tent floor
+    const top = { x: 0.49, z0: -0.18, z1: 0.22 }, bot = { x: W / 2 - 0.025, z0: -D / 2 + 0.025, z1: D / 2 - 0.025 };
+    const pos = [], uv = [], wt = [], nrm = [], idx = [];
+    const quad = (a, b, c, d, w) => {                                    // a,b = bottom (u 0→1), c,d = top
+      const base = pos.length / 3, n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
+      for (const [v, u, t] of [[a, 0, 0], [b, 1, 0], [d, 0, 1], [c, 1, 1]]) { pos.push(v.x, v.y, v.z); uv.push(u, t); wt.push(w); nrm.push(n.x, n.y, n.z); }
+      idx.push(base, base + 1, base + 3, base, base + 3, base + 2);
+    };
+    const V = (x, y, z) => new THREE.Vector3(x, y, z), lerp = THREE.MathUtils.lerp;
+    const nZ = 12, nX = 16;
+    for (let i = 0; i < nZ; i++) {                                     // slices across the depth (planes ~ parallel to the front)
+      const s = (i + 0.5) / nZ, w = Math.pow(Math.sin(Math.PI * s), 0.8) * ((bot.z1 - bot.z0 + top.z1 - top.z0) / 2 / nZ);
+      const zt = lerp(top.z0, top.z1, s), zb = lerp(bot.z0, bot.z1, s);
+      quad(V(-bot.x, y1, zb), V(bot.x, y1, zb), V(top.x, y0, zt), V(-top.x, y0, zt), w);
+    }
+    for (let i = 0; i < nX; i++) {                                     // slices across the width (planes ~ parallel to the sides)
+      const s = (i + 0.5) / nX, w = Math.pow(Math.sin(Math.PI * s), 0.8) * ((bot.x + top.x) / nX);
+      const xt = lerp(-top.x, top.x, s), xb = lerp(-bot.x, bot.x, s);
+      quad(V(xb, y1, bot.z0), V(xb, y1, bot.z1), V(xt, y0, top.z1), V(xt, y0, top.z0), w);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute("weight", new THREE.Float32BufferAttribute(wt, 1));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setIndex(idx);
+    this.beamMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      uniforms: { uI: { value: 0 }, uTime: { value: 0 }, uColor: { value: new THREE.Color(0xfff0dc) } },
+      vertexShader: `attribute float weight; varying vec2 vUv; varying float vW; varying vec3 vPos; varying vec3 vN;
+        void main(){ vUv = uv; vW = weight; vec4 wp = modelMatrix * vec4(position,1.0); vPos = wp.xyz;
+          vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * wp; }`,
+      fragmentShader: `uniform float uI, uTime; uniform vec3 uColor; varying vec2 vUv; varying float vW; varying vec3 vPos; varying vec3 vN;
+        float h(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }
+        float vnoise(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+          return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x), mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x), f.y),
+                     mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x), mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x), f.y), f.z); }
+        void main(){
+          float v = vUv.y;                                                  // 0 floor … 1 LED plane
+          float vert = mix(0.28, 1.0, pow(v, 1.6)) * smoothstep(0.0, 0.12, v) * (1.0 - 0.35 * smoothstep(0.93, 1.0, v));
+          float edge = smoothstep(0.0, 0.3, vUv.x) * smoothstep(1.0, 0.7, vUv.x);
+          float shafts = 0.72 + 0.28 * vnoise(vec3(vPos.x * 9.0, vPos.y * 1.4 - uTime * 0.035, vPos.z * 9.0));
+          float dust = 0.9 + 0.1 * vnoise(vPos * 26.0 + vec3(0.0, uTime * 0.05, 0.0));
+          vec3 V = normalize(cameraPosition - vPos);
+          float facing = smoothstep(0.08, 0.55, abs(dot(normalize(vN), V)));
+          float a = uI * vW * vert * edge * shafts * dust * facing;
+          gl_FragColor = vec4(uColor, a); }`,
+    });
+    this.beam = new THREE.Mesh(geo, this.beamMat); this.beam.renderOrder = 4; this.beam.frustumCulled = false;
+    this.scene.add(this.beam);
   }
 
   _light2() {
@@ -587,18 +651,28 @@ export class TentScene {
     this.humLevel = rbox(0.012, 0.09, 0.003, 0.004, M.blueLed.clone()); this.humLevel.position.set(-0.03, 0.115, 0.123); g.add(this.humLevel);
     const sock = cyl(0.022, 0.022, 0.006, M.matte, 32); sock.rotation.x = Math.PI / 2; sock.position.set(-0.03, 0.04, 0.122); g.add(sock);
     const neck = cyl(0.025, 0.03, 0.03, M.plastic, 32); neck.position.set(-0.03, 0.235, 0.06); g.add(neck);
-    const bag = cyl(0.15, 0.15, 0.34, new THREE.MeshStandardMaterial({ ...withRepeat(TEX.felt, 4, 2), color: 0xffffff, roughness: 0.95 }), 64); bag.position.set(0.17, 0.17, -0.08); g.add(bag);
-    const lip = torus(0.15, 0.012, new THREE.MeshStandardMaterial({ color: 0x8c9094, roughness: 0.6 }), 64); lip.rotation.x = Math.PI / 2; lip.position.set(0.17, 0.345, -0.08); g.add(lip);
-    const tag = rbox(0.006, 0.03, 0.08, 0.002, M.orange); tag.position.set(0.02, 0.24, -0.08); g.add(tag);
-    for (const [x, z] of [[0.08, 0.02], [0.27, -0.16]]) { const foot = cyl(0.008, 0.02, 0.1, M.rubber, 16); foot.position.set(x, 0.05, z); g.add(foot); }
-    // hose to the tent port
-    const hp = this.ports.humid;
-    const hose = duct([new THREE.Vector3(W / 2 + 0.17, 0.25, 0.3), new THREE.Vector3(W / 2 + 0.22, 0.6, 0.3), new THREE.Vector3(W / 2 + 0.2, 1.2, 0.26), new THREE.Vector3(W / 2 + 0.12, hp.y + 0.05, hp.z + 0.02), new THREE.Vector3(hp.x + 0.02, hp.y, hp.z)], 0.018);
+    // hose: up along the tent, horizontally through the grommet and ~12 cm into the tent
+    const hp = this.ports.humid, V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const tip = V(hp.x - 0.12, hp.y - 0.012, hp.z);
+    const hose = duct([V(W / 2 + 0.17, 0.25, 0.3), V(W / 2 + 0.22, 0.6, 0.3), V(W / 2 + 0.2, 1.2, 0.25), V(W / 2 + 0.13, hp.y + 0.02, hp.z + 0.01),
+      V(hp.x + 0.05, hp.y, hp.z), V(hp.x - 0.03, hp.y - 0.002, hp.z), tip], 0.018);
     hose.position.set(-g.position.x, 0, -g.position.z); g.add(hose);
+    this._hoseEnd(g, hose, 0.018);
     this.mist = new Particles(340, { color: 0xf4f8fb, size: 0.045, grow: 4, opacity: 0.16, decay: 0.32, drag: 0.8, lift: -0.01 }); this.scene.add(this.mist.points);
-    this.mistOrigin = new THREE.Vector3(W / 2 - 0.02, hp.y, hp.z);
+    this.mistOrigin = tip.clone().add(V(-0.012, 0, 0));
     mergeStatic(g);
-    this._device("humidifier", g, "Luftbefeuchter", new THREE.Vector3(0.06, 0.4, 0));
+    this._device("humidifier", g, "Luftbefeuchter", new THREE.Vector3(-0.03, 0.33, 0.06));
+  }
+
+  // open end of a duct: slightly wider rubber cuff, dark inner wall and a recessed dark disc so the hose looks hollow
+  _hoseEnd(g, hose, r) {
+    const c = hose.userData.curve, end = c.getPoint(1), dir = c.getTangent(1).normalize();
+    const place = (m, back) => { m.position.copy(end).addScaledVector(dir, -back).add(hose.position); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); g.add(m); };
+    const dark = new THREE.MeshBasicMaterial({ color: 0x08090a, side: THREE.BackSide });
+    place(shadow(new THREE.Mesh(new THREE.CylinderGeometry(r * 1.05, r * 1.05, Math.max(0.008, r * 0.32), 40, 1, true), M.rubber)), r * 0.55);   // hose clamp
+    place(new THREE.Mesh(new THREE.TorusGeometry(r * 0.985, r * 0.05, 10, 48).rotateX(Math.PI / 2), M.rubber), 0);                           // rim
+    place(new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r * 0.94, r * 3, 40, 1, true), dark), r * 1.5);                                 // inner wall
+    place(new THREE.Mesh(new THREE.CircleGeometry(r * 0.95, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x040405 })), r * 3);
   }
 
   // --------------------------------------------------------------- dehumidifier (outside left, castors, hose)
@@ -612,11 +686,15 @@ export class TentScene {
     const accent = rbox(0.06, 0.004, 0.003, 0.001, M.orange); accent.position.set(-0.09, 0.44, 0.127); g.add(accent);
     for (const [x, z] of [[-0.11, -0.09], [0.11, -0.09], [-0.11, 0.09], [0.11, 0.09]]) { const w = cyl(0.018, 0.018, 0.014, M.rubber, 20); w.rotation.z = Math.PI / 2; w.position.set(x, 0.018, z); g.add(w); }
     const handle = rbox(0.1, 0.018, 0.01, 0.005, M.rubber); handle.position.set(0, 0.47, -0.126); g.add(handle);
-    const dp = this.ports.dehum;
-    const hose = duct([new THREE.Vector3(-W / 2 - 0.3, 0.5, 0.12), new THREE.Vector3(-W / 2 - 0.3, 0.72, 0.1), new THREE.Vector3(-W / 2 - 0.16, 0.78, 0.06), new THREE.Vector3(-W / 2 - 0.05, dp.y + 0.03, dp.z), new THREE.Vector3(dp.x - 0.005, dp.y, dp.z)], 0.05);
+    // hose: from the top outlet, horizontally through the grommet and ~14 cm into the tent
+    const dp = this.ports.dehum, V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const tip = V(dp.x + 0.14, dp.y - 0.01, dp.z);
+    const hose = duct([V(-W / 2 - 0.3, 0.5, 0.12), V(-W / 2 - 0.3, 0.72, 0.1), V(-W / 2 - 0.16, 0.76, 0.06), V(dp.x - 0.07, dp.y + 0.01, dp.z),
+      V(dp.x, dp.y, dp.z), V(dp.x + 0.07, dp.y - 0.003, dp.z), tip], 0.05);
     hose.position.set(-g.position.x, 0, -g.position.z); g.add(hose);
+    this._hoseEnd(g, hose, 0.05);
     this.dryAir = new Particles(140, { color: 0xeef3f8, size: 0.04, grow: 2.5, opacity: 0.08, decay: 0.7, drag: 0.9 }); this.scene.add(this.dryAir.points);
-    this.dryOrigin = new THREE.Vector3(dp.x + 0.02, dp.y, dp.z);
+    this.dryOrigin = tip.clone().add(V(0.015, 0, 0));
     mergeStatic(g);
     this._device("dehumidifier", g, "Luftentfeuchter", new THREE.Vector3(0, 0.56, 0));
   }
@@ -776,7 +854,8 @@ export class TentScene {
     this.l1 = (this.l1 ?? 0) + ((S.light / 100) * on("light") - (this.l1 ?? 0)) * Math.min(1, dt * 2.5);
     const l1 = this.l1, l2 = (S.light2 / 100) * on("light2");
     this.ledMat.emissiveIntensity = l1 * 4;
-    this.spot.intensity = l1 * 11; this.rect.intensity = l1 * 3.5; this.beam.material.opacity = l1 * 0.03;
+    this.spot.intensity = l1 * 11; this.rect.intensity = l1 * 3.5; const cp = this.camera.position, inTent = Math.abs(cp.x) < W / 2 && Math.abs(cp.z) < D / 2 && cp.y < H;   // camera inside the volume → thinner haze
+    this.beamMat.uniforms.uI.value = l1 * (inTent ? 0.28 : 0.6); this.beamMat.uniforms.uTime.value = this.t;
     this.uvMat.emissiveIntensity = l2 * 5; this.uvLight.intensity = l2 * 6;
     for (const m of this.leafMats) m.emissiveIntensity = l1 * 0.15;
     this.dust.material.opacity = l1 * 0.35;

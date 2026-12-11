@@ -91,6 +91,7 @@ export class GGSConnection extends Emitter {
         this.fellBack = true;
         this.version = 3 - this.version;
         this.emit("log", "warn", `Keine Antwort – wechsle auf Protokoll v${this.version}`);
+        this.emit("proto", this.version);
         return this._request(method, params, opts);
       }
       throw e;

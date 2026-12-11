@@ -52,6 +52,8 @@ async function connect(kind) {
     c.on("log", log);
     c.on("state", (st) => { setConnState(st); if (st === "connected") initialLoad(); });
     c.on("message", onMessage);
+    const showProto = (v) => { const el = $("#protoInfo"); if (el) el.textContent = (kind === "ble" ? `Protokoll v${v}${v === 2 ? " (AES)" : " (Klartext)"}` : "Demo-Simulator") + " · Vollblock-Writes mit Readback"; };
+    showProto(c.version || 2); c.on("proto", showProto);
     c.on("raw", (dir, bytes) => { if ($("#rawToggle")?.checked) log("raw", `${dir} ${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`); });
     await c.connect();
   } catch (e) {
@@ -431,7 +433,7 @@ function settingsCard() {
     h("div", { class: "form" },
       h("div", { class: "field" }, h("span", { class: "lbl" }, "Fragmentgröße (Byte)"), h("select", { onchange: (e) => { localStorage.setItem("ggs.chunk", e.target.value); if (S.conn) S.conn.chunk = Number(e.target.value); } },
         [60, 100, 150, 400].map((v) => h("option", { value: v, ...(v === chunk ? { selected: true } : {}) }, `${v}${v === 150 ? " (Standard, macOS-sicher)" : v === 400 ? " (nur Windows, MTU ≥ 425)" : ""}`)))),
-      h("div", { class: "field" }, h("span", { class: "lbl" }, "Protokoll"), h("select", { onchange: (e) => { localStorage.setItem("ggs.proto", e.target.value); if (S.conn && "proto" in S.conn) { S.conn.proto = e.target.value; S.conn.version = e.target.value === "v1" ? 1 : 2; S.conn.fellBack = false; } } },
+      h("div", { class: "field" }, h("span", { class: "lbl" }, "Protokoll"), h("select", { onchange: (e) => { localStorage.setItem("ggs.proto", e.target.value); if (S.conn && "proto" in S.conn) { S.conn.proto = e.target.value; S.conn.version = e.target.value === "v1" ? 1 : 2; S.conn.fellBack = false; S.conn.emit("proto", S.conn.version); } } },
         [["auto", "Automatisch (v2 wie die App, Fallback v1)"], ["v2", "v2 – AES verschlüsselt"], ["v1", "v1 – Klartext"]].map(([v, t]) => h("option", { value: v, ...(v === (localStorage.getItem("ggs.proto") || "auto") ? { selected: true } : {}) }, t)))),
       h("div", { class: "field" }, h("span", { class: "lbl" }, "Vor jedem Schreiben fragen"), h("label", { class: "switch" }, h("input", { type: "checkbox", ...(localStorage.getItem("ggs.confirm") !== "0" ? { checked: true } : {}), onchange: (e) => localStorage.setItem("ggs.confirm", e.target.checked ? "1" : "0") }), h("i"))),
       h("div", { class: "field" }, h("span", { class: "lbl" }, "Automatisch neu verbinden"), h("label", { class: "switch" }, h("input", { type: "checkbox", ...(localStorage.getItem("ggs.autoreconnect") !== "0" ? { checked: true } : {}), onchange: (e) => localStorage.setItem("ggs.autoreconnect", e.target.checked ? "1" : "0") }), h("i")))));
