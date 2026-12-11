@@ -17,9 +17,10 @@ class GGSError(RuntimeError):
     pass
 
 
-async def discover(timeout: float = 8.0, prefix: str = NAME_PREFIX):
-    """Return advertised GGS controllers as (device, rssi)."""
-    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+async def discover(timeout: float = 8.0, prefix: str = NAME_PREFIX, adapter: str | None = None):
+    """Return advertised GGS controllers as (device, rssi). adapter: e.g. "hci0" (Linux only)."""
+    kw = {"adapter": adapter} if adapter else {}
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True, **kw)
     out = []
     for dev, adv in found.values():
         name = adv.local_name or dev.name or ""
@@ -30,7 +31,8 @@ async def discover(timeout: float = 8.0, prefix: str = NAME_PREFIX):
 
 class GGSClient:
     def __init__(self, address: str | None = None, chunk: int = 150, on_message: Callable[[dict], None] | None = None,
-                 on_raw: Callable[[str, bytes], None] | None = None, proto: str = "auto") -> None:
+                 on_raw: Callable[[str, bytes], None] | None = None, proto: str = "auto",
+                 adapter: str | None = None, on_disconnect: Callable[[], None] | None = None) -> None:
         """proto: "v1" plaintext, "v2" AES (like the vendor app) or "auto" – v2 first (what the vendor app
         sends, accepted by every firmware seen so far), v1 when v2 gets no reply or a write does not read back."""
         if proto not in ("auto", "v1", "v2"):
@@ -51,6 +53,8 @@ class GGSClient:
         self.pid = ""
         self.uid = ""
         self.ble: BleakClient | None = None
+        self.adapter = adapter
+        self.on_disconnect = on_disconnect
 
     async def __aenter__(self) -> "GGSClient":
         await self.connect()
@@ -62,17 +66,32 @@ class GGSClient:
     async def connect(self) -> None:
         target = self.address
         if not target:
-            devs = await discover()
+            devs = await discover(adapter=self.adapter)
             if not devs:
                 raise GGSError("no controller found (is the phone app connected? only one BLE link is possible)")
             target = devs[0][0]
-        self.ble = BleakClient(target)
+        kw: dict = {"disconnected_callback": lambda _c: self._lost()}
+        if self.adapter:
+            kw["adapter"] = self.adapter
+        self.ble = BleakClient(target, **kw)
         await self.ble.connect()
         await self.ble.start_notify(NOTIFY_UUID, self._notify)
+
+    @property
+    def connected(self) -> bool:
+        return bool(self.ble and self.ble.is_connected)
 
     async def disconnect(self) -> None:
         if self.ble and self.ble.is_connected:
             await self.ble.disconnect()
+
+    def _lost(self) -> None:
+        for fut in list(self.pending.values()):
+            if not fut.done():
+                fut.set_exception(GGSError("BLE link lost"))
+        self.pending.clear()
+        if self.on_disconnect:
+            self.on_disconnect()
 
     def _notify(self, _char, data: bytearray) -> None:
         if self.on_raw:

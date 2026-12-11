@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: python tools/tests/test_protocol.py
+      - run: pip install pytest bleak paho-mqtt aiohttp amqtt
+      - run: python -m pytest -q tools/tests
+      - run: python scripts/build_packages.py --check
   webapp:
     runs-on: ubuntu-latest
     steps:

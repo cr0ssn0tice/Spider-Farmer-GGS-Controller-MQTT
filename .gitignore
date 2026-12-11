@@ -39,3 +39,4 @@ Thumbs.db
 # configuration backups (contain device/account ids)
 *backup*.json
 ggs_backup*.json
+dist/

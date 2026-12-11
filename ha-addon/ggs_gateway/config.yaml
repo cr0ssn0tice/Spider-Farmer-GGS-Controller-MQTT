@@ -1,0 +1,46 @@
+name: GGS Gateway
+version: "2.2.0"
+slug: ggs_gateway
+description: Spider Farmer GGS controller over Bluetooth – MQTT entities (discovery) and the 3D web app, no cloud
+url: https://github.com/cr0ssn0tice/Spider-Farmer-GGS-Controller-MQTT
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+host_dbus: true
+services:
+  - mqtt:want
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:sprout
+panel_title: GGS
+options:
+  ble_address: ""
+  ble_adapter: ""
+  protocol: auto
+  poll_seconds: 10
+  mqtt_base: ggs
+  mqtt_id: ha
+  ha_discovery: true
+  time_sync: true
+  timezone: Europe/Berlin
+  timezone_posix: "CET-1CEST,M3.5.0,M10.5.0/3"
+  log_level: info
+schema:
+  ble_address: str?
+  ble_adapter: str?
+  protocol: list(auto|v1|v2)
+  poll_seconds: int(3,300)
+  mqtt_base: str
+  mqtt_id: match(^[A-Za-z0-9_-]+$)
+  ha_discovery: bool
+  mqtt_host: str?
+  mqtt_port: port?
+  mqtt_user: str?
+  mqtt_password: password?
+  time_sync: bool
+  timezone: str
+  timezone_posix: str
+  log_level: list(debug|info|warning|error)

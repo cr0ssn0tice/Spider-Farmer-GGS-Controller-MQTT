@@ -1,0 +1,5 @@
+#!/bin/bash
+# runs as root at boot – systemd starts the service; this only makes sure it is there and running
+systemctl is-enabled --quiet ggsgateway 2>/dev/null || systemctl enable ggsgateway >/dev/null 2>&1
+systemctl is-active --quiet ggsgateway || systemctl start ggsgateway
+exit 0

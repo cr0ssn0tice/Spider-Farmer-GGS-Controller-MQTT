@@ -1,5 +1,6 @@
 // app.js – GGS Local: state, safe writes (read → merge → full block → readback), UI.
 import { GGSConnection } from "./ble.js";
+import { GatewayConnection } from "./gateway.js";
 import { Simulator } from "./sim.js";
 import { TentScene } from "./scene.js";
 import { isBlocked } from "./protocol.js";
@@ -23,7 +24,7 @@ const h = (tag, attrs = {}, ...kids) => {
 const clone = (o) => JSON.parse(JSON.stringify(o ?? null));
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-const S = { conn: null, devsta: null, sys: null, cfg: null, present: new Set(), alarmLog: null, busy: 0, open: new Set(["light"]) };
+const S = { gw: null, conn: null, devsta: null, sys: null, cfg: null, present: new Set(), alarmLog: null, busy: 0, open: new Set(["light"]) };
 
 // ------------------------------------------------------------------ logging / toasts
 const logBox = () => $("#log");
@@ -41,18 +42,19 @@ function busy(on) { S.busy += on ? 1 : -1; document.body.classList.toggle("busy"
 
 // ------------------------------------------------------------------ connection
 async function connect(kind) {
-  if (kind === "sim" && S.conn?.kind === "ble" && S.conn.connected) { toast("Demo ist nur ohne Bluetooth-Verbindung verfügbar", "err"); return; }
+  if (kind === "sim" && S.conn && S.conn.kind !== "sim" && S.conn.connected) { toast("Demo ist nur ohne Controller-Verbindung verfügbar", "err"); return; }
   try {
     if (S.conn) { clearInterval(S.poll); S.conn.disconnect(); }
     if (kind === "ble" && !GGSConnection.supported()) {
       toast("Web Bluetooth fehlt: Chrome oder Edge verwenden und die Seite über http://localhost öffnen.", "err");
       return;
     }
-    const c = (S.conn = kind === "ble" ? new GGSConnection() : new Simulator());
+    const c = (S.conn = kind === "ble" ? new GGSConnection() : kind === "gw" ? new GatewayConnection(S.gw) : new Simulator());
+    if (kind === "gw") c.on("gateway", (s) => { S.gw = s; setConnState(c.connected ? "connected" : "disconnected"); });
     c.on("log", log);
     c.on("state", (st) => { setConnState(st); if (st === "connected") initialLoad(); });
     c.on("message", onMessage);
-    const showProto = (v) => { const el = $("#protoInfo"); if (el) el.textContent = (kind === "ble" ? `Protokoll v${v}${v === 2 ? " (AES)" : " (Klartext)"}` : "Demo-Simulator") + " · Vollblock-Writes mit Readback"; };
+    const showProto = (v) => { const el = $("#protoInfo"); if (el) el.textContent = (kind !== "sim" ? `Protokoll v${v}${v === 2 ? " (AES)" : " (Klartext)"}${kind === "gw" ? " · über GGS Gateway" : ""}` : "Demo-Simulator") + " · Vollblock-Writes mit Readback"; };
     showProto(c.version || 2); c.on("proto", showProto);
     c.on("raw", (dir, bytes) => { if ($("#rawToggle")?.checked) log("raw", `${dir} ${[...bytes].map((b) => b.toString(16).padStart(2, "0")).join("")}`); });
     await c.connect();
@@ -65,9 +67,19 @@ async function connect(kind) {
 function setConnState(st) {
   const pill = $("#connState"), kind = S.conn?.kind;
   pill.className = `pill ${st}`;
-  pill.textContent = st === "connected" ? (kind === "sim" ? "Demo verbunden" : "GGS verbunden") : "getrennt";
-  $("#btnDisconnect").disabled = st !== "connected";
-  $("#btnDemo").hidden = st === "connected" && kind === "ble";   // demo only while not connected via Bluetooth
+  const gwOnline = kind === "gw" && S.conn.online;
+  pill.textContent = st === "connected" ? (kind === "sim" ? "Demo verbunden" : kind === "gw" ? "Gateway · GGS verbunden" : "GGS verbunden")
+    : gwOnline ? "Gateway · BLE " + GatewayConnection.bleText(S.gw) : "getrennt";
+  if (gwOnline && st !== "connected") pill.className = "pill connecting";
+  $("#btnDisconnect").disabled = !(st === "connected" || gwOnline);
+  $("#btnDemo").hidden = st === "connected" && kind !== "sim";   // demo only while not connected to the controller
+  const bp = $("#btnBlePause");
+  if (bp) {
+    bp.hidden = !gwOnline;
+    const paused = S.gw?.ble === "paused" || S.gw?.ble === "disabled";
+    bp.textContent = paused ? "BLE übernehmen" : "BLE freigeben";
+    bp.title = paused ? "Gateway verbindet sich wieder mit dem Controller" : "Gibt die BLE-Verbindung 30 min frei, damit sich die Handy-App verbinden kann";
+  }
   document.body.classList.toggle("connected", st === "connected");
   document.body.classList.toggle("demo", kind === "sim");
 }
@@ -82,7 +94,7 @@ async function req(method, params, opts) {
 async function initialLoad() {
   busy(true);
   try {
-    await new Promise((r) => setTimeout(r, S.conn.kind === "ble" ? 1500 : 100));   // wait for first pushes (uid)
+    await new Promise((r) => setTimeout(r, S.conn.kind === "ble" ? 1500 : S.conn.kind === "gw" ? 0 : 100));   // wait for first pushes (uid)
     const sys = await req("getSysSta"); onMessage(sys);
     const dev = await req("getDevSta"); onMessage(dev);
     await loadConfig();
@@ -124,7 +136,7 @@ function detectPresent() {
 // ------------------------------------------------------------------ safe write
 // The device REPLACES the whole block (finding S-19): always read it fresh, change, send all of it, read back.
 async function safeWrite(keyPath, mutate, label) {
-  if (S.conn?.kind === "ble" && !confirmIfNeeded(keyPath, label)) return false;
+  if (S.conn && S.conn.kind !== "sim" && !confirmIfNeeded(keyPath, label)) return false;
   busy(true);
   const name = keyPath.at(-1);
   try {
@@ -366,7 +378,7 @@ function renderSystem() {
 async function syncTime() {
   const sys = S.sys || {};
   const params = { timezone: sys.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, TZ: sys.TZ || "CET-1CEST,M3.5.0,M10.5.0/3", UTC: Math.floor(Date.now() / 1000), gmtoff: 0 };
-  if (S.conn?.kind === "ble" && !confirm(`Uhr stellen: ${params.timezone}, ${new Date().toLocaleString("de-DE")}?`)) return;
+  if (S.conn && S.conn.kind !== "sim" && !confirm(`Uhr stellen: ${params.timezone}, ${new Date().toLocaleString("de-DE")}?`)) return;
   busy(true);
   try { await req("setDevTimezone", params); await new Promise((r) => setTimeout(r, 800)); onMessage(await req("getSysSta")); toast("Uhr synchronisiert ✓", "ok"); } catch (e) { toast(e.message, "err"); }
   busy(false);
@@ -493,7 +505,7 @@ function renderAll() { renderDevices(); renderClimate(); renderAlarms(); renderS
 
 // ------------------------------------------------------------------ boot
 let scene = null;
-window.addEventListener("DOMContentLoaded", () => {
+window.addEventListener("DOMContentLoaded", async () => {
   try {
     scene = new TentScene($("#viewport"), { onSelect: (key) => {
       showTab("devices");
@@ -503,7 +515,15 @@ window.addEventListener("DOMContentLoaded", () => {
       if (key === "controller") showTab("system");
     } });
   } catch (e) { $("#viewport").innerHTML = `<p class="hint">3D nicht verfügbar: ${esc(e.message)}</p>`; }
-  $("#btnConnect").onclick = () => connect("ble");
+  S.gw = await GatewayConnection.detect();
+  $("#btnConnect").onclick = () => connect(S.gw ? "gw" : "ble");
+  const bp = $("#btnBlePause");
+  if (bp) bp.onclick = async () => {
+    if (S.conn?.kind !== "gw") return;
+    const paused = S.gw?.ble === "paused" || S.gw?.ble === "disabled";
+    try { await (paused ? S.conn.resumeBle() : S.conn.pauseBle(30)); toast(paused ? "Gateway übernimmt BLE wieder" : "BLE 30 min freigegeben – Handy-App kann sich verbinden"); }
+    catch (e) { toast(e.message, "err"); }
+  };
   $("#btnDemo").onclick = () => connect("sim");
   $("#btnDisconnect").onclick = () => { clearInterval(S.poll); S.conn?.disconnect(); };
   $$(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -515,11 +535,12 @@ window.addEventListener("DOMContentLoaded", () => {
   $("#optRotate").onchange = (e) => { if (scene) scene.controls.autoRotate = e.target.checked; };
   if (scene) $("#optQuality").value = scene.quality;
   $("#optQuality").onchange = (e) => { localStorage.setItem("ggs.qualityFixed", "1"); scene?.setQuality(e.target.value); };
-  if (!GGSConnection.supported()) $("#bleWarn").hidden = false;
+  if (!S.gw && !GGSConnection.supported()) $("#bleWarn").hidden = false;
   renderAll();
   setConnState("disconnected");
   log("info", "Bereit. „Verbinden“ für den echten Controller, „Demo“ für alle Geräte simuliert.");
   if (new URLSearchParams(location.search).has("demo")) connect("sim");
+  else if (S.gw) { log("info", `GGS Gateway ${S.gw.version} erkannt – Verbindung läuft über den Host.`); connect("gw"); }
 });
 function showTab(t) {
   $$(".tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));

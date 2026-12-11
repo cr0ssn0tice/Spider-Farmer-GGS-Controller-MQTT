@@ -1,0 +1,7 @@
+#!/bin/bash
+# runs as root when the plugin is removed
+systemctl disable --now ggsgateway >/dev/null 2>&1
+rm -f /etc/systemd/system/ggsgateway.service
+systemctl daemon-reload
+echo "<OK> ggsgateway service removed"
+exit 0

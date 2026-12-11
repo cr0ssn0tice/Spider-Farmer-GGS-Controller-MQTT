@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip() or "."
-SKIP_DIRS = ("webapp/vendor/",)
+SKIP_DIRS = ("webapp/vendor/", "ha-addon/ggs_gateway/app/webapp/vendor/")
 SKIP_EXT = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".bin")
 
 ALLOW = [
@@ -26,6 +26,7 @@ ALLOW = [
     r"(?i)aa:bb:cc:dd:ee:ff".replace(":", ""), r"00:00:00:00:00:00", r"(?i)ff:ff:ff:ff:ff:ff",
     r"192\.168\.1\.10\b", r"192\.168\.x\.x", r"127\.0\.0\.1", r"0\.0\.0\.0", r"255\.255\.255\.0",
     r"noreply@", r"@users\.noreply\.github\.com", r"example\.(com|org)",
+    r"172\.30\.32\.2\b",   # Home Assistant ingress proxy (fixed, documented)
 ]
 RULES = [
     ("mac-address", r"\b[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(\1[0-9A-Fa-f]{2}){4}\b"),
@@ -89,7 +90,7 @@ def main() -> int:
             continue
         hits += scan_text(f, text, deny)
     if "--history" in sys.argv:
-        log = subprocess.run(["git", "-C", ROOT, "log", "-p", "--all", "--", ".", ":!webapp/vendor", ":!scripts/leak_scan.py"],
+        log = subprocess.run(["git", "-C", ROOT, "log", "-p", "--all", "--", ".", ":!webapp/vendor", ":!ha-addon/ggs_gateway/app/webapp/vendor", ":!scripts/leak_scan.py"],
                              capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
         hits += [h.replace("history:", "history (git log -p) line ") for h in scan_text("history", log, deny)]
     for h in hits:

@@ -1,0 +1,37 @@
+configuration:
+  ble_address:
+    name: Controller-Adresse
+    description: Bluetooth-Adresse des GGS-Controllers. Leer = erster gefundener SF-GGS-CB.
+  ble_adapter:
+    name: Bluetooth-Adapter
+    description: z. B. hci0 / hci1. Leer = Standardadapter.
+  protocol:
+    name: BLE-Protokoll
+    description: auto = v2 (AES, wie die Hersteller-App) mit einmaligem Fallback auf v1. Firmware ab 3.14 braucht v2.
+  poll_seconds:
+    name: Abfrageintervall (s)
+  mqtt_base:
+    name: MQTT-Basis-Topic
+  mqtt_id:
+    name: Geräte-ID im Topic
+    description: Topics lauten <Basis>/<ID>/…
+  ha_discovery:
+    name: MQTT-Discovery
+    description: Home-Assistant-Entitäten automatisch anlegen.
+  mqtt_host:
+    name: MQTT-Host (optional)
+    description: Nur für einen externen Broker. Leer = Broker von Home Assistant (Mosquitto-App).
+  mqtt_port:
+    name: MQTT-Port (optional)
+  mqtt_user:
+    name: MQTT-Benutzer (optional)
+  mqtt_password:
+    name: MQTT-Passwort (optional)
+  time_sync:
+    name: Controller-Uhr täglich stellen
+  timezone:
+    name: Zeitzone (Name)
+  timezone_posix:
+    name: Zeitzone (POSIX)
+  log_level:
+    name: Log-Level

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.0
+
+- **Host gateway** (`gateway/ggs_gateway`): the bridge as software for a computer with Bluetooth. Holds the BLE
+  link (v2/v1, auto-reconnect, release for the phone app), MQTT with the same topics and Home Assistant discovery
+  as the ESP32 bridge, and serves the complete 3D web app over HTTP + WebSocket. Simulator mode `--simulate`.
+- **LoxBerry plugin** (`loxberry/`): uses the LoxBerry MQTT Gateway broker automatically, subscribes `ggs/#` for
+  the Miniserver, settings/status/log page with the embedded 3D web app, systemd service, token-protected port.
+- **Home Assistant app** (`ha-addon/ggs_gateway`, `repository.yaml`): MQTT credentials from the Supervisor,
+  web app through ingress (side panel), BlueZ via host D-Bus.
+- **Web app**: new gateway transport – detected automatically when served by the gateway; works in every browser
+  (no Web Bluetooth needed), *BLE freigeben / übernehmen*, status of the gateway link.
+- `tools/ggs`: `adapter` selection and a disconnect callback in `GGSClient`.
+- Tests: gateway end-to-end against the simulator with an in-process broker, config sources.
+
 ## 2.1.0
 
 - **Protocol v2 (AES-128-CBC) support** in the ESP32-C6 bridge, the Python tools and the web app. Requests are now

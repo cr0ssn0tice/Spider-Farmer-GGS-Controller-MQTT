@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GGS Local – Growzelt-Steuerung</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌱</text></svg>">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/jsm/" } }
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">🌱</span><div><b>GGS Local</b><small>Bluetooth-Steuerung · ohne App, ohne Cloud</small></div></div>
+    <div id="tiles" class="tiles"></div>
+    <div class="conn">
+      <span id="connState" class="pill disconnected">getrennt</span>
+      <button id="btnConnect" class="primary">🔗 Verbinden</button>
+      <button id="btnBlePause" hidden>BLE freigeben</button>
+      <button id="btnDemo">Demo</button>
+      <button id="btnDisconnect" disabled>Trennen</button>
+    </div>
+  </header>
+  <div id="bleWarn" class="banner" hidden>
+    Web Bluetooth ist in diesem Browser nicht verfügbar. Chrome oder Edge nutzen und die App über <code>http://localhost:8642</code>
+    öffnen (start-windows.bat / start-mac.command). Der Demo-Modus funktioniert überall.
+  </div>
+  <main>
+    <section class="stage">
+      <div id="viewport"></div>
+      <div class="viewbar">
+        <button data-view="iso">3D</button><button data-view="front">Front</button><button data-view="top">Oben</button><button data-view="inside">Innen</button>
+        <label><input type="checkbox" id="optWalls"> Wände transparent</label>
+        <label><input type="checkbox" id="optAll" checked> fehlende Geräte zeigen</label>
+        <label><input type="checkbox" id="optLabels" checked> Beschriftung</label>
+        <label><input type="checkbox" id="optRotate"> Drehen</label>
+        <select id="optQuality" title="Renderqualität"><option value="high">Qualität: hoch</option><option value="medium">mittel</option><option value="low">niedrig</option></select>
+      </div>
+      <div class="legend"><span class="dot here"></span>angeschlossen <span class="dot ghost"></span>nicht vorhanden (Vorschau) · Gerät anklicken = Steuerung</div>
+    </section>
+    <aside class="panel">
+      <nav class="tabs">
+        <button data-tab="devices" class="active">Geräte</button>
+        <button data-tab="climate">Klima &amp; Plan</button>
+        <button data-tab="alarms">Alarme</button>
+        <button data-tab="system">System</button>
+        <button data-tab="console">Konsole</button>
+      </nav>
+      <div class="tabbody">
+        <div id="tab-devices" class="tab active"></div>
+        <div id="tab-climate" class="tab"></div>
+        <div id="tab-alarms" class="tab"></div>
+        <div id="tab-system" class="tab"></div>
+        <div id="tab-console" class="tab"></div>
+      </div>
+      <footer class="pfoot"><label class="chk"><input type="checkbox" id="onlyPresent"> nur angeschlossene Geräte</label><span id="protoInfo">Protokoll v2 (AES) · Vollblock-Writes mit Readback</span></footer>
+    </aside>
+  </main>
+  <div id="toasts"></div>
+  <div class="spinner"></div>
+</body>
+</html>

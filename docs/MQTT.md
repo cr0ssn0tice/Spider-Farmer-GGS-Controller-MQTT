@@ -1,6 +1,7 @@
 # MQTT interface
 
-Topic root: `<mqtt.base>/<bridge-id>` – default `ggs/<6 hex digits of the ESP32's own MAC>`.
+Topic root: `<mqtt.base>/<bridge-id>` – default `ggs/<6 hex digits of the ESP32's own MAC>`. The host gateway
+([HOST_GATEWAY.md](HOST_GATEWAY.md)) uses the same topics; its id is configurable (default: hash of the host name, `ha` in Home Assistant).
 The bridge id is derived from the **ESP32**, never from the controller.
 
 ## State (retained)
@@ -17,6 +18,9 @@ The bridge id is derived from the **ESP32**, never from the controller.
 | `…/<module>/mode` | `manual`, `schedule`, `cycle`, `ppfd`, `temp_only`, `humi_only`, `temp_priority`, `humi_priority`, `temp_and_humi`, `climate_temp`, `climate_humi` |
 | `…/outlet/<n>` | `ON` / `OFF` |
 | `…/config/<block>` | configuration blocks as JSON, e.g. `…/config/device/fan`, `…/config/target`, `…/config/alarm` |
+| `…/link` | host gateway only: `connecting`, `connected`, `disconnected`, `paused`, `disabled` |
+| `…/protocol` | host gateway only: active BLE protocol `v1` / `v2` |
+| `…/gateway` | host gateway only: `{"version":…,"name":…}` |
 
 ## Commands
 

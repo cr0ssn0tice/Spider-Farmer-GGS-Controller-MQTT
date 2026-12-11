@@ -27,6 +27,7 @@ code { background: #0005; padding: 1px 5px; border-radius: 5px; }
 .pill { padding: 4px 10px; border-radius: 99px; font-size: 12px; border: 1px solid var(--line); }
 .pill.connected { background: #7cc24222; border-color: var(--acc); color: var(--acc); }
 .pill.disconnected { color: var(--mut); }
+.pill.connecting { color: #f0b429; border-color: #f0b42988; background: #f0b42914; }
 .banner { background: #3a2a12; color: #ffd9a0; padding: 8px 16px; border-bottom: 1px solid #5a4020; }
 
 main { display: grid; grid-template-columns: minmax(0, 1fr) 470px; height: calc(100% - 72px); }

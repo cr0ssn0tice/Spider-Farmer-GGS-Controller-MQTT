@@ -1,0 +1,9 @@
+{
+  "name": "GGS Gateway",
+  "ble":  { "address": "", "adapter": "", "proto": "auto", "chunk": 150, "poll": 10, "enabled": true },
+  "mqtt": { "enabled": true, "source": "auto", "host": "localhost", "port": 1883, "user": "", "password": "",
+            "base": "ggs", "id": "", "ha_discovery": true, "ha_prefix": "homeassistant" },
+  "web":  { "enabled": true, "host": "127.0.0.1", "port": 8642, "token": "" },
+  "time": { "auto_sync": true, "tz_name": "Europe/Berlin", "tz_posix": "CET-1CEST,M3.5.0,M10.5.0/3" },
+  "log_level": "info"
+}

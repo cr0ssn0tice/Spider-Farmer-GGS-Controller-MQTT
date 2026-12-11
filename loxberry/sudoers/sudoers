@@ -1,0 +1,1 @@
+loxberry ALL = NOPASSWD: /bin/systemctl restart ggsgateway, /bin/systemctl start ggsgateway, /bin/systemctl stop ggsgateway, /usr/bin/systemctl restart ggsgateway, /usr/bin/systemctl start ggsgateway, /usr/bin/systemctl stop ggsgateway

@@ -20,6 +20,13 @@ Dann in **Chrome oder Edge** auf **Verbinden** klicken und `SF-GGS-CB` wählen.
   den Controller nicht (und umgekehrt).
 - `http://localhost:8642/?demo` startet direkt den Demo-Modus mit allen Geräten des Ökosystems.
 
+### Über das GGS Gateway (LoxBerry, Home Assistant, Raspberry Pi …)
+
+Liefert das [GGS Gateway](../docs/HOST_GATEWAY.md) die Seite aus, erkennt die App das automatisch und verbindet
+sich per WebSocket mit dem Gateway, das die BLE-Verbindung auf dem Host hält. Dann funktioniert **jeder Browser**
+(auch Safari, Firefox, Handy, Tablet), ohne Web Bluetooth. **BLE freigeben** gibt die Verbindung 30 min für die
+Spider-Farmer-App frei, **BLE übernehmen** holt sie zurück. Backups landen auf dem Host.
+
 ## Funktionen
 - **3D-Zelt**: Licht (Helligkeit, Lichtkegel), UV-/Zusatzleiste, Clip-Fan (Drehzahl, Schwenken), Inline-Abluft
   mit Aktivkohlefilter (Laufrad, Abluftstrom), Befeuchter (Nebel), Entfeuchter, Heizung (Glühen, Wärme),
@@ -65,6 +72,6 @@ Der Grow-Plan wird nur angezeigt, nicht geschrieben.
   mit automatischem Fallback auf v1 (Klartext-JSON). Einstellbar unter *Einstellungen → Protokoll*.
 - Fragmentgröße 150 Byte (einstellbar 60/100/150/400). Größere Writes würde der Browser als „Long Write“
   senden, und die ignoriert der Controller.
-- Dateien: `js/protocol.js` (Rahmen v1/v2, CRC, Reassembler), `js/aes.js` (AES-128-CBC), `js/ble.js` (Web Bluetooth), `js/sim.js` (Simulator),
+- Dateien: `js/protocol.js` (Rahmen v1/v2, CRC, Reassembler), `js/aes.js` (AES-128-CBC), `js/ble.js` (Web Bluetooth), `js/gateway.js` (WebSocket zum GGS Gateway), `js/sim.js` (Simulator),
   `js/catalog.js` (Geräte und Felder), `js/scene.js` (3D), `js/app.js` (Oberfläche), `api.php` / `server.py` (Backups).
 - three.js r170 (MIT), siehe `vendor/LICENSE-three.txt`.
