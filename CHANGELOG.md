@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.2.6
+
+- Linux: connection attempts alternate between keeping the scanner running and stopping it before connecting
+  (Raspberry Pi on-board Broadcom/Cypress adapters handle scan + connect at once poorly); GATT connect timeout
+  20 s; a failed attempt cancels the pending BlueZ connection. Timeouts and service-discovery drops are explained
+  in the log.
+
+## 2.2.5
+
+- LoxBerry installer no longer restarts `hciuart`/`bluetooth` when the adapter is already up – on a Raspberry Pi
+  re-initialising the on-board chip times out and removes `hci0` until the next reboot. It only starts them
+  when no adapter is present.
+
+## 2.2.4
+
+- Linux/BlueZ: the BLE client keeps scanning while it connects. BlueZ (e.g. 5.55 on Raspberry Pi OS bullseye /
+  LoxBerry) removes a just-discovered device as soon as the scan ends, which made every attempt fail with
+  `device 'dev_…' not found`. The log now shows when the controller is seen and its signal strength.
+- Bluetooth diagnosis also detects blocked kernel modules (`/etc/modprobe.d`, e.g. LoxBerry's
+  `dietpi-disable_bluetooth.conf`), `dtparam=krnbt=off` and an unloaded Bluetooth stack.
+- Plugin page: the LoxBerry broker is also read from `general.json`.
+
+## 2.2.3
+
+- LoxBerry: fixed the gateway not starting after an upgrade from 2.2.1 – the old log file had been created by
+  systemd as root. The gateway now moves an unwritable log file aside, the installer hands the log folder to
+  `loxberry` and prints the service journal if the service does not come up.
+- Plugin page: *Log* tab shows the systemd service status and journal (start-up and crash messages); the status
+  card shows the journal when the gateway does not answer.
+
+## 2.2.2
+
+- Gateway logging with levels **error / warning / info / debug** (plugin page *Logging*, HA option `log_level`,
+  `--log-level`). Debug shows scan results, GATT connect, every request/reply (method, msgId, code), MQTT commands
+  and WebSocket clients. MAC addresses are shortened in the log. Rotating log file (3 × 512 KiB, LoxBerry keeps
+  logs in RAM). Repeated connect failures escalate to *error*.
+- **Bluetooth diagnosis** (`python -m ggs_gateway.diag`): adapters, rfkill, bluetoothd, Raspberry Pi
+  `dtoverlay=disable-bt`, with a concrete hint per problem – in the log, on the plugin status page and in the
+  installation log. Typical BlueZ/bleak errors are explained (e.g. *org.bluez not activated → bluetoothd not running*).
+- LoxBerry: on a Raspberry Pi the installer enables `hciuart` (installs `pi-bluetooth` if missing) and restarts
+  BlueZ; the scan logs which controller was found and its signal strength.
+
+## 2.2.1
+
+- LoxBerry plugin: installation no longer depends on the Debian package `python3-venv`. If `ensurepip` is
+  missing (or apt cannot install packages), the venv is created without pip and uses the system pip or
+  `get-pip.py`. Only `bluez` is requested from apt, so outdated Python packages are no longer upgraded during the
+  installation. Clear `<FAIL>` messages and an import check after `pip install`.
+- Gateway: compatible with paho-mqtt 1.5 (Debian bullseye system package) when stopping; the gateway test runs
+  against paho-mqtt 1.5.1 and 2.x.
+
 ## 2.2.0
 
 - **Host gateway** (`gateway/ggs_gateway`): the bridge as software for a computer with Bluetooth. Holds the BLE

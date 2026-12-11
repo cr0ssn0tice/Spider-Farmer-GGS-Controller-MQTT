@@ -19,7 +19,14 @@ $T = [
     "pause" => "BLE 30 min für die Handy-App freigeben", "resume" => "BLE wieder übernehmen", "open" => "In neuem Tab öffnen",
     "running" => "läuft", "stopped" => "nicht erreichbar", "topics" => "Topics", "lbgw" => "LoxBerry-Broker",
     "lox" => "Werte an den Miniserver: Das LoxBerry MQTT Gateway abonniert ggs/# (mqtt_subscriptions.cfg) und leitet alle Werte als virtuelle Eingänge weiter. Befehle: virtueller UDP-Ausgang an den LoxBerry, Port 11884, z. B. <code>publish ggs/&lt;id&gt;/light/level/set &lt;v&gt;</code>.",
-    "https" => "Hinweis: Ist LoxBerry per HTTPS geöffnet, blockiert der Browser die eingebettete HTTP-App – dann „In neuem Tab öffnen“."],
+    "https" => "Hinweis: Ist LoxBerry per HTTPS geöffnet, blockiert der Browser die eingebettete HTTP-App – dann „In neuem Tab öffnen“.",
+    "logging" => "Logging", "loglevel" => "Log-Level", "lv_error" => "nur Fehler", "lv_warning" => "Warnungen und Fehler",
+    "lv_info" => "Info (Standard)", "lv_debug" => "Debug (ausführlich, zur Fehleranalyse)", "lasterr" => "Letzter Fehler",
+    "diag" => "Bluetooth-Diagnose", "adapters" => "Adapter", "none" => "keiner", "bluetoothd" => "bluetoothd",
+    "yes" => "läuft", "no" => "läuft NICHT", "noprob" => "keine Probleme gefunden",
+    "svc" => "Dienst ggsgateway (systemd)", "journal" => "systemd-Journal (Start- und Absturzmeldungen)",
+    "down" => "Das Gateway antwortet nicht. Letzte Meldungen des Dienstes:",
+    "loghint" => "Für eine Fehleranalyse Log-Level „Debug“ wählen, speichern, das Problem nachstellen und den Log-Tab kopieren. MAC-Adressen werden im Log gekürzt."],
   "en" => ["settings" => "Settings", "app" => "Web app (3D)", "log" => "Log", "save" => "Save & restart gateway",
     "saved" => "Saved – restarting the gateway.", "status" => "Status", "ble" => "Bluetooth / controller",
     "addr" => "Controller address (empty = discover)", "adapter" => "Bluetooth adapter (empty = default, e.g. hci0)",
@@ -31,7 +38,14 @@ $T = [
     "pause" => "Release BLE for the phone app (30 min)", "resume" => "Take BLE back", "open" => "Open in new tab",
     "running" => "running", "stopped" => "not reachable", "topics" => "Topics", "lbgw" => "LoxBerry broker",
     "lox" => "Values to the Miniserver: the LoxBerry MQTT Gateway subscribes to ggs/# (mqtt_subscriptions.cfg) and forwards everything as virtual inputs. Commands: virtual UDP output to the LoxBerry, port 11884, e.g. <code>publish ggs/&lt;id&gt;/light/level/set &lt;v&gt;</code>.",
-    "https" => "Note: when LoxBerry is opened via HTTPS the browser blocks the embedded HTTP app – use “Open in new tab”."],
+    "https" => "Note: when LoxBerry is opened via HTTPS the browser blocks the embedded HTTP app – use “Open in new tab”.",
+    "logging" => "Logging", "loglevel" => "Log level", "lv_error" => "errors only", "lv_warning" => "warnings and errors",
+    "lv_info" => "info (default)", "lv_debug" => "debug (verbose, for troubleshooting)", "lasterr" => "Last error",
+    "diag" => "Bluetooth diagnosis", "adapters" => "Adapters", "none" => "none", "bluetoothd" => "bluetoothd",
+    "yes" => "running", "no" => "NOT running", "noprob" => "no problems found",
+    "svc" => "Service ggsgateway (systemd)", "journal" => "systemd journal (start-up and crash messages)",
+    "down" => "The gateway does not answer. Last messages of the service:",
+    "loghint" => "For troubleshooting choose log level “debug”, save, reproduce the problem and copy the Log tab. MAC addresses are shortened in the log."],
 ][$lang];
 function e($s) { return htmlspecialchars((string)$s, ENT_QUOTES, "UTF-8"); }
 
@@ -41,6 +55,11 @@ foreach (["ble", "mqtt", "web", "time"] as $k) if (!isset($cfg[$k]) || !is_array
 $port = intval($cfg["web"]["port"] ?? 8642) ?: 8642;
 $token = $cfg["web"]["token"] ?? "";
 
+function sh($cmd) {
+  $out = [];
+  @exec($cmd . " 2>&1", $out);
+  return implode("\n", $out);
+}
 function gw($path, $post = null) {
   global $port, $token;
   $opts = ["http" => ["timeout" => 3, "ignore_errors" => true, "header" => "X-GGS-Token: $token\r\n"]];
@@ -70,15 +89,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $cfg["time"]["auto_sync"] = isset($_POST["time_sync"]);
     $cfg["time"]["tz_name"] = $s("tz_name", "Europe/Berlin");
     $cfg["time"]["tz_posix"] = $s("tz_posix", "CET-1CEST,M3.5.0,M10.5.0/3");
+    $cfg["log_level"] = in_array($s("log_level"), ["error", "warning", "info", "debug"]) ? $s("log_level") : "info";
     file_put_contents($cfgfile, json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
     @chmod($cfgfile, 0600);
     // keep the MQTT Gateway subscription in step with the base topic
     file_put_contents(LBPCONFIGDIR . "/mqtt_subscriptions.cfg", explode("/", $cfg["mqtt"]["base"])[0] . "/#\n");
-    exec("sudo /bin/systemctl restart ggsgateway 2>&1");
+    exec("sudo -n /bin/systemctl restart ggsgateway 2>&1");
     $port = $cfg["web"]["port"];
     $msg = $T["saved"];
   } elseif ($a === "restart") {
-    exec("sudo /bin/systemctl restart ggsgateway 2>&1");
+    exec("sudo -n /bin/systemctl restart ggsgateway 2>&1");
     $msg = $T["restart"] . " ✓";
   }
 }
@@ -92,6 +112,13 @@ $navbar[$tab === "app" ? 2 : ($tab === "log" ? 3 : 1)]["active"] = true;
 LBWeb::lbheader("GGS Gateway " . LBSystem::pluginversion(), "https://github.com/cr0ssn0tice/Spider-Farmer-GGS-Controller-MQTT", "");
 $info = gw("gw/info");
 $mq = function_exists("mqtt_connectiondetails") ? mqtt_connectiondetails() : null;
+if (empty($mq["brokerhost"])) {   // LoxBerry 3/4: read general.json directly
+  $gj = @json_decode(@file_get_contents((defined("LBHOMEDIR") ? LBHOMEDIR : (getenv("LBHOMEDIR") ?: "/opt/loxberry")) . "/config/system/general.json"), true);
+  if (!empty($gj["Mqtt"]["Brokerhost"])) {
+    $mq = ["brokerhost" => $gj["Mqtt"]["Brokerhost"], "brokerport" => $gj["Mqtt"]["Brokerport"] ?? "1883",
+           "brokeruser" => $gj["Mqtt"]["Brokeruser"] ?? ""];
+  }
+}
 ?>
 <style>
   .ggs-grid { display: grid; grid-template-columns: minmax(220px, 34%) 1fr; gap: 6px 14px; align-items: center; max-width: 900px; }
@@ -118,9 +145,19 @@ $mq = function_exists("mqtt_connectiondetails") ? mqtt_connectiondetails() : nul
 
 <?php elseif ($tab === "log"): ?>
   <form method="post"><input type="hidden" name="action" value="restart"><button type="submit" data-role="none"><?= e($T["restart"]) ?></button></form>
+  <p class="ggs-hint"><?= e($T["loglevel"]) ?>: <b><?= e($T["lv_" . ($cfg["log_level"] ?? "info")] ?? "") ?></b> · <?= e($T["loghint"]) ?></p>
+  <h3><?= e($T["svc"]) ?></h3>
+  <div class="ggs-log" style="max-height:30vh"><?= e(sh("sudo -n /bin/systemctl status ggsgateway --no-pager -l")) ?: "–" ?></div>
+  <h3><?= e($T["journal"]) ?></h3>
+  <div class="ggs-log" style="max-height:30vh"><?= e(sh("sudo -n /bin/journalctl -u ggsgateway -n 60 --no-pager")) ?: "–" ?></div>
+  <h3><?= e($T["log"]) ?> (ggsgateway.log)</h3>
   <div class="ggs-log"><?php
     $lines = @file($logfile);
-    echo $lines ? e(implode("", array_slice($lines, -300))) : "–";
+    if (!$lines) { echo "–"; }
+    else foreach (array_slice($lines, -400) as $ln) {
+      $c = preg_match('/ (ERROR|CRITICAL) /', $ln) ? "#ff7b72" : (preg_match('/ WARNING /', $ln) ? "#f0b429" : (preg_match('/ DEBUG /', $ln) ? "#8b949e" : "#ddd"));
+      echo '<span style="color:' . $c . '">' . e($ln) . '</span>';
+    }
   ?></div>
 
 <?php else: ?>
@@ -134,8 +171,25 @@ $mq = function_exists("mqtt_connectiondetails") ? mqtt_connectiondetails() : nul
       <label>MQTT</label>
       <div><?= $info ? ($info["mqtt"] ? '<span class="ggs-ok">OK</span>' : '<span class="ggs-bad">–</span>') . " · " . e($T["topics"]) . ": <code>" . e(($info["mqttBase"] ?? "") . "/…") . "</code>" : "–" ?></div>
       <label><?= e($T["lbgw"]) ?></label>
-      <div><?= $mq ? e(($mq["brokerhost"] ?? "") . ":" . ($mq["brokerport"] ?? "")) . (($mq["brokeruser"] ?? "") !== "" ? " (" . e($mq["brokeruser"]) . ")" : "") : "–" ?></div>
+      <div><?= !empty($mq["brokerhost"]) ? e($mq["brokerhost"] . ":" . ($mq["brokerport"] ?? "")) . (($mq["brokeruser"] ?? "") !== "" ? " (" . e($mq["brokeruser"]) . ")" : "") : "–" ?></div>
+      <?php if ($info && !empty($info["lastError"]) && ($info["ble"] ?? "") !== "connected"): ?>
+      <label><?= e($T["lasterr"]) ?></label><div class="ggs-bad" style="font-weight:normal"><?= e($info["lastError"]) ?></div>
+      <?php endif; ?>
+      <?php if ($info && !empty($info["diag"])): $d = $info["diag"]; ?>
+      <label><?= e($T["diag"]) ?></label>
+      <div>
+        <?= e($T["adapters"]) ?>: <b><?= e(implode(", ", $d["adapters"] ?? []) ?: $T["none"]) ?></b> ·
+        <?= e($T["bluetoothd"]) ?>: <b><?= !empty($d["bluetoothd"]) ? e($T["yes"]) : '<span class="ggs-bad">' . e($T["no"]) . '</span>' ?></b>
+        <?= !empty($d["raspberry"]) ? " · " . e($d["raspberry"]) : "" ?>
+        <?php if (empty($d["problems"])): ?><br><span class="ggs-ok"><?= e($T["noprob"]) ?></span>
+        <?php else: foreach ($d["problems"] as $p): ?><br><span class="ggs-bad">⚠ <?= e($p["text"]) ?></span><?php endforeach; endif; ?>
+      </div>
+      <?php endif; ?>
     </div>
+    <?php if (!$info): ?>
+    <p class="ggs-bad" style="font-weight:normal"><?= e($T["down"]) ?></p>
+    <div class="ggs-log" style="max-height:40vh"><?= e(sh("sudo -n /bin/journalctl -u ggsgateway -n 60 --no-pager")) ?: "–" ?></div>
+    <?php endif; ?>
     <p class="ggs-hint"><?= $T["lox"] ?></p>
   </div>
 
@@ -172,6 +226,11 @@ $mq = function_exists("mqtt_connectiondetails") ? mqtt_connectiondetails() : nul
       <label for="tz_name"><?= e($T["tz"]) ?></label><input data-role="none" type="text" id="tz_name" name="tz_name" value="<?= e($cfg["time"]["tz_name"] ?? "Europe/Berlin") ?>">
       <label for="tz_posix"><?= e($T["tzp"]) ?></label><input data-role="none" type="text" id="tz_posix" name="tz_posix" value="<?= e($cfg["time"]["tz_posix"] ?? "CET-1CEST,M3.5.0,M10.5.0/3") ?>">
     </div></div>
+    <div class="ggs-card"><h3><?= e($T["logging"]) ?></h3><div class="ggs-grid">
+      <label for="log_level"><?= e($T["loglevel"]) ?></label>
+      <select data-role="none" id="log_level" name="log_level"><?php foreach (["error", "warning", "info", "debug"] as $lv): ?>
+        <option value="<?= $lv ?>" <?= ($cfg["log_level"] ?? "info") === $lv ? "selected" : "" ?>><?= e($T["lv_" . $lv]) ?></option><?php endforeach; ?></select>
+    </div><p class="ggs-hint"><?= e($T["loghint"]) ?></p></div>
     <button type="submit" data-role="none" class="ui-btn ui-btn-inline"><?= e($T["save"]) ?></button>
   </form>
 <?php endif; ?>

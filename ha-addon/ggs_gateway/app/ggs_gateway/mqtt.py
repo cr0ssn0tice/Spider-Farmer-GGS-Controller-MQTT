@@ -68,19 +68,29 @@ class MqttBridge:
         self.c.on_disconnect = self._on_disconnect
         self.c.on_message = self._on_message
         self.c.reconnect_delay_set(2, 60)
+        self.c.enable_logger(logging.getLogger("ggs.paho"))       # paho's own messages (debug: every packet)
         log.info("MQTT: connecting to %s:%s as %s (topics %s/…)", m["host"], m["port"], m.get("user") or "anonymous", self.base)
         self.c.connect_async(m["host"], int(m["port"]), keepalive=30)
         self.c.loop_start()
 
     def stop(self) -> None:
         if self.up:
-            self.c.publish(self.t("status"), "offline", qos=1, retain=True).wait_for_publish(2)
+            info = self.c.publish(self.t("status"), "offline", qos=1, retain=True)
+            try:
+                info.wait_for_publish(2)            # paho >= 1.6
+            except TypeError:                       # paho 1.5 (Debian bullseye): no timeout argument
+                import time
+                for _ in range(20):
+                    if info.is_published():
+                        break
+                    time.sleep(0.1)
         self.c.disconnect()
         self.c.loop_stop()
 
     def _on_connect(self, client, userdata, flags, rc, *props) -> None:
         if (rc if isinstance(rc, int) else getattr(rc, "value", 0)) != 0:
-            log.warning("MQTT: connect refused (%s)", rc)
+            log.error("MQTT: connect refused by %s:%s (%s) – check user/password of the broker", self.m["host"], self.m["port"],
+                      mqtt.connack_string(rc) if isinstance(rc, int) else rc)
             return
         self.up = True
         self.cache.clear()
@@ -96,7 +106,7 @@ class MqttBridge:
 
     def _on_disconnect(self, client, userdata, *a) -> None:
         if self.up:
-            log.warning("MQTT: disconnected – reconnecting")
+            log.warning("MQTT: disconnected (%s) – reconnecting", a[-2] if len(a) >= 2 else (a[0] if a else "?"))
         self.up = False
 
     def _threadsafe(self, fn, *a) -> None:
@@ -120,6 +130,7 @@ class MqttBridge:
         self.c.publish(self.t(sub), s, qos=0, retain=retain)
 
     def result(self, r: dict) -> None:
+        (log.info if r.get("ok") else log.warning)("command %s: %s", r.get("cmd"), "ok" if r.get("ok") else r.get("error"))
         self.pub("result", r, retain=False)
 
     def _on_link(self, ev: str, data: Any) -> None:
@@ -199,6 +210,7 @@ class MqttBridge:
             self.result({"ok": False, "cmd": topic, "error": str(e)})
 
     async def _handle(self, topic: str, payload: str) -> None:
+        log.debug("command %s = %s", topic, payload[:200])
         if topic == f"{self.m['ha_prefix']}/status":
             if payload == "online":
                 self.announced = ""

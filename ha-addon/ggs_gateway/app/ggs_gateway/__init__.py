@@ -1,6 +1,6 @@
 """GGS Gateway – runs on a host (LoxBerry, Home Assistant, any Linux/Windows/macOS box) and bridges the
 Spider Farmer GGS controller (BLE) to MQTT and to the GGS Local web app."""
-__version__ = "2.2.0"
+__version__ = "2.2.6"
 
 try:                                   # packaged: ggs/ sits next to ggs_gateway/ ; repo: ../tools/ggs
     import ggs  # noqa: F401

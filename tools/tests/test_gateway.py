@@ -41,8 +41,7 @@ async def scenario(tmp: Path) -> None:
     from ggs_gateway.mqtt import MqttBridge
     from ggs_gateway.web import WebServer
     import logging
-    import paho.mqtt.client as mqtt
-    from paho.mqtt.enums import CallbackAPIVersion
+    from ggs_gateway.mqtt import _client
 
     mport, wport = free_port(), free_port()
     broker = amqtt_broker.Broker({"listeners": {"default": {"type": "tcp", "bind": f"127.0.0.1:{mport}"}},
@@ -61,7 +60,7 @@ async def scenario(tmp: Path) -> None:
     task = asyncio.get_running_loop().create_task(link.run())
 
     got, results = {}, []
-    c = mqtt.Client(CallbackAPIVersion.VERSION2)
+    c = _client("test-observer")             # works with paho-mqtt 1.x and 2.x
 
     def on_msg(_c, _u, m):
         p = m.payload.decode()

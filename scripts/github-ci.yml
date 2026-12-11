@@ -18,6 +18,7 @@ jobs:
       - run: python tools/tests/test_protocol.py
       - run: pip install pytest bleak paho-mqtt aiohttp amqtt
       - run: python -m pytest -q tools/tests
+      - run: pip install "paho-mqtt==1.5.1" && python -m pytest -q tools/tests/test_gateway.py   # Debian bullseye system package
       - run: python scripts/build_packages.py --check
   webapp:
     runs-on: ubuntu-latest

@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import time
 from typing import Any, Callable
 
-from ggs.client import GGSClient, GGSError
+from ggs.client import GGSClient, GGSError, discover
 from ggs.protocol import split_path
+
+from . import diag
 
 log = logging.getLogger("ggs.link")
 
@@ -41,6 +44,10 @@ class Link:
         self._lost = asyncio.Event()
         self._refresh = asyncio.Event()
         self._last_time_sync = 0.0
+        self.diag: dict = {}
+        self.last_error = ""
+        self._diag_sig = ""
+        self.attempts = 0
 
     # ------------------------------------------------------------------ events
     def on(self, fn: Callable[[str, Any], None]) -> None:
@@ -100,6 +107,8 @@ class Link:
     # ------------------------------------------------------------------ main loop
     async def run(self) -> None:
         backoff = 5.0
+        if not self.cfg["ble"].get("simulate"):
+            self.check_bluetooth(force=True)
         while True:
             self._wake.clear()
             if not self.enabled or time.time() < self.paused_until:
@@ -109,27 +118,45 @@ class Link:
                 continue
             self._set("connecting")
             self._lost.clear()
+            self.attempts += 1
+            sim = bool(self.cfg["ble"].get("simulate"))
             cls = GGSClient
-            if self.cfg["ble"].get("simulate"):
+            if sim:
                 from .fake import FakeClient as cls
             c = cls(self.address, chunk=self.chunk, on_message=self._on_message, proto=self.proto,
-                          adapter=self.adapter, on_disconnect=self._lost.set)
+                    adapter=self.adapter, on_disconnect=self._lost.set)
             c.on_info = lambda s: (self.info("info", s), self.emit("proto", c.version))
+            # alternate: scanner running during connect (BlueZ keeps the device) / stopped (Broadcom chips)
+            c.scan_during_connect = self.attempts % 2 == 1
             try:
+                if not sim:
+                    await self._find(c)
+                log.debug("connecting to %s (adapter %s, proto %s, chunk %d)", diag.mask(str(getattr(c.address, "address", c.address))),
+                          self.adapter or "default", self.proto, self.chunk)
                 await asyncio.wait_for(c.connect(), 45)
                 self.client = c
                 self._set("connected")
-                self.info("ok", "BLE connected to the controller")
+                self.info("ok", f"BLE connected to the controller (attempt {self.attempts})")
+                self.attempts = 0
+                self.last_error = ""
                 self.emit("proto", c.version)
                 backoff = 5.0
                 await asyncio.sleep(1.5)            # first pushes carry pid/uid
                 await self.refresh_all()
                 await self._poll_loop()
             except (GGSError, asyncio.TimeoutError, OSError, Exception) as e:  # bleak raises many types
+                msg = str(e) or type(e).__name__
+                self.last_error = msg
+                why = diag.explain(msg)
                 if self.state == "connecting":
-                    self.info("warn", f"BLE connect failed: {e or type(e).__name__}")
+                    # stays a warning for the first tries, then an error (visible at log level "error")
+                    self.info("err" if self.attempts >= 3 else "warn",
+                              f"BLE connect failed (attempt {self.attempts}): {msg}" + (f" → {why}" if why else ""))
                 else:
-                    self.info("warn", f"BLE link: {e or type(e).__name__}")
+                    self.info("warn", f"BLE link: {msg}" + (f" → {why}" if why else ""))
+                log.debug("BLE exception", exc_info=True)
+                if not sim:
+                    self.check_bluetooth(force=self.attempts == 1)
             finally:
                 self.client = None
                 try:
@@ -140,8 +167,40 @@ class Link:
                     self.info("warn", "BLE disconnected")
                 self._set("disconnected")
             if self.enabled and time.time() >= self.paused_until:
+                log.debug("next BLE attempt in %.0f s", backoff)
                 await self._sleep(self._wake, backoff)
                 backoff = min(backoff * 2, 120.0)
+
+    async def _find(self, c: GGSClient) -> None:
+        """Scan (when no address is configured) and log what is around – helps the most with 'never connects'."""
+        if self.address or sys.platform.startswith("linux"):
+            return          # Linux: GGSClient scans while it connects (BlueZ drops devices once a scan ends)
+        log.debug("scanning 8 s for %s… (adapter %s)", "SF-GGS-CB", self.adapter or "default")
+        devs = await discover(adapter=self.adapter)
+        if not devs:
+            raise GGSError("no controller found in the scan (out of range, switched off, or the phone app / "
+                           "ESP32 bridge holds the only BLE link)")
+        for d, rssi in devs:
+            log.debug("found %s %s RSSI %s", d.name, diag.mask(d.address), rssi)
+        d, rssi = devs[0]
+        log.info("controller %s %s found, RSSI %s dBm%s", d.name or "SF-GGS-CB", diag.mask(d.address), rssi,
+                 " (weak signal – move the host closer)" if rssi is not None and rssi < -85 else "")
+        c.address = d
+
+    def check_bluetooth(self, force: bool = False) -> dict:
+        """Run the host Bluetooth diagnosis; log problems as errors when they change (else at debug)."""
+        self.diag = diag.bluetooth()
+        sig = ";".join(p["code"] for p in self.diag["problems"])
+        lvl = logging.ERROR if self.diag["problems"] else logging.INFO
+        if force or sig != self._diag_sig:
+            self._diag_sig = sig
+            log.log(logging.INFO if not self.diag["problems"] else logging.WARNING, "Bluetooth diagnosis: %s", diag.summary(self.diag))
+            for p in self.diag["problems"]:
+                log.log(lvl, "Bluetooth problem: %s", p["text"])
+                self.emit("log", ("err", "Bluetooth: " + p["text"]))
+        else:
+            log.debug("Bluetooth diagnosis unchanged: %s", diag.summary(self.diag))
+        return self.diag
 
     @staticmethod
     async def _sleep(ev: asyncio.Event, seconds: float) -> None:
@@ -267,6 +326,7 @@ class Link:
     # ------------------------------------------------------------------ incoming
     def _on_message(self, obj: dict) -> None:
         m, d = obj.get("method"), obj.get("data")
+        log.debug("rx %s msgId=%s code=%s", m, obj.get("msgId"), obj.get("code"))
         if m == "getDevSta" and isinstance(d, dict):
             self.devsta = d
             self.t_devsta = time.time()

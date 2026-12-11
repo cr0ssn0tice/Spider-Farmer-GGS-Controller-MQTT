@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
+import sys
 import time
 from typing import Any, Callable
 
@@ -11,6 +13,9 @@ from bleak import BleakClient, BleakScanner
 
 from .protocol import (NAME_PREFIX, NOTIFY_UUID, SERVICE_UUID, WRITE_UUID, Reassembler, block_of, build_frames,
                        is_blocked, split_path)
+
+
+log = logging.getLogger("ggs.ble")
 
 
 class GGSError(RuntimeError):
@@ -55,6 +60,8 @@ class GGSClient:
         self.ble: BleakClient | None = None
         self.adapter = adapter
         self.on_disconnect = on_disconnect
+        self.scan_during_connect = True     # Linux: keep the scanner running while connecting (see connect)
+        self.connect_timeout = 20.0
 
     async def __aenter__(self) -> "GGSClient":
         await self.connect()
@@ -63,20 +70,76 @@ class GGSClient:
     async def __aexit__(self, *exc) -> None:
         await self.disconnect()
 
-    async def connect(self) -> None:
+    async def connect(self, scan_timeout: float = 15.0) -> None:
         target = self.address
-        if not target:
-            devs = await discover(adapter=self.adapter)
-            if not devs:
-                raise GGSError("no controller found (is the phone app connected? only one BLE link is possible)")
-            target = devs[0][0]
         kw: dict = {"disconnected_callback": lambda _c: self._lost()}
         if self.adapter:
             kw["adapter"] = self.adapter
-        self.ble = BleakClient(target, **kw)
-        await self.ble.connect()
+        if sys.platform.startswith("linux") and not hasattr(target, "details"):
+            # BlueZ (5.55 and others) drops a "temporary" device as soon as discovery stops, so connecting
+            # after a finished scan fails with "device ... not found". Keep scanning until connected.
+            await self._connect_scanning(target, kw, scan_timeout)
+        else:
+            if not target:
+                devs = await discover(adapter=self.adapter)
+                if not devs:
+                    raise GGSError("no controller found (is the phone app connected? only one BLE link is possible)")
+                target = devs[0][0]
+            self.ble = BleakClient(target, **kw)
+            log.debug("GATT connect …")
+            await self.ble.connect()
+        log.debug("GATT connected, MTU %s – enabling notifications", getattr(self.ble, "mtu_size", "?"))
         await self.ble.start_notify(NOTIFY_UUID, self._notify)
 
+    async def _connect_scanning(self, address: str | None, kw: dict, scan_timeout: float) -> None:
+        found: asyncio.Future = asyncio.get_running_loop().create_future()
+        want = (address or "").upper()
+
+        def seen(dev, adv) -> None:
+            name = adv.local_name or dev.name or ""
+            ok = dev.address.upper() == want if want else (name.startswith(NAME_PREFIX) or SERVICE_UUID in (adv.service_uuids or []))
+            if ok and not found.done():
+                log.info("controller %s XX:XX:XX:XX:%s seen, RSSI %s dBm", name or "?", dev.address[-5:], adv.rssi)
+                found.set_result((dev, adv.rssi))
+
+        scanner = BleakScanner(detection_callback=seen, **({"adapter": self.adapter} if self.adapter else {}))
+        log.debug("scanning for the controller (up to %.0f s) …", scan_timeout)
+        await scanner.start()
+        try:
+            try:
+                dev, rssi = await asyncio.wait_for(found, scan_timeout)
+            except asyncio.TimeoutError:
+                raise GGSError("controller not seen in the scan – out of range, switched off, or another device "
+                               "(phone app, ESP32 bridge) holds the only BLE link") from None
+            if rssi is not None and rssi < -90:
+                log.warning("weak signal (%s dBm) – move the host/adapter closer to the controller", rssi)
+            self.ble = BleakClient(dev, timeout=self.connect_timeout, **kw)
+            if not self.scan_during_connect:
+                # some adapters (Raspberry Pi on-board Broadcom/Cypress) cannot scan and connect at once
+                await self._stop(scanner)
+                scanner = None
+            log.debug("GATT connect … (scanner %s, timeout %.0f s)", "running" if scanner else "stopped", self.connect_timeout)
+            t0 = time.monotonic()
+            try:
+                await self.ble.connect()
+            except BaseException:
+                log.debug("GATT connect gave up after %.1f s", time.monotonic() - t0)
+                try:
+                    await self.ble.disconnect()     # cancel a pending LE connection in BlueZ
+                except Exception:                   # noqa: BLE001
+                    pass
+                raise
+            log.debug("GATT link up after %.1f s", time.monotonic() - t0)
+        finally:
+            if scanner:
+                await self._stop(scanner)
+
+    @staticmethod
+    async def _stop(scanner) -> None:
+        try:
+            await scanner.stop()
+        except Exception as e:            # noqa: BLE001 – a failing stop must not hide the real result
+            log.debug("scanner stop: %s", e)
     @property
     def connected(self) -> bool:
         return bool(self.ble and self.ble.is_connected)
@@ -86,6 +149,7 @@ class GGSClient:
             await self.ble.disconnect()
 
     def _lost(self) -> None:
+        log.debug("BLE disconnected callback")
         for fut in list(self.pending.values()):
             if not fut.done():
                 fut.set_exception(GGSError("BLE link lost"))
@@ -151,12 +215,17 @@ class GGSClient:
                 msg["params"] = params
             fut = asyncio.get_running_loop().create_future()
             self.pending[msg["msgId"]] = fut
-            for f in build_frames(msg, self.chunk, self.version, self.reasm.pcode):
+            frames = build_frames(msg, self.chunk, self.version, self.reasm.pcode)
+            log.debug("tx %s msgId=%s v%d %d frame(s)", method, msg["msgId"], self.version, len(frames))
+            for f in frames:
                 if self.on_raw:
                     self.on_raw("tx", f)
                 await self.ble.write_gatt_char(WRITE_UUID, f, response=True)
             try:
                 reply = await asyncio.wait_for(fut, timeout)
+            except asyncio.TimeoutError:
+                log.debug("no reply to %s msgId=%s within %.0f s", method, msg["msgId"], timeout)
+                raise
             finally:
                 self.pending.pop(msg["msgId"], None)
         if reply.get("code", 200) != 200:

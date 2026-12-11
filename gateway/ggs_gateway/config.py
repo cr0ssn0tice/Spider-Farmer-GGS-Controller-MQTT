@@ -163,6 +163,8 @@ def resolve(cfg: dict, mode: str, log) -> dict:
             cfg[a][b] = conv(os.environ[key])
     if not cfg["mqtt"].get("id"):
         cfg["mqtt"]["id"] = default_id()
+    if str(cfg.get("log_level", "info")).lower() not in ("debug", "info", "warning", "error"):
+        cfg["log_level"] = "info"
     if cfg["ble"]["proto"] not in ("auto", "v1", "v2"):
         cfg["ble"]["proto"] = "auto"
     return cfg

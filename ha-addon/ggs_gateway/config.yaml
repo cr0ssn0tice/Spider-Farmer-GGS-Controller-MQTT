@@ -1,5 +1,5 @@
 name: GGS Gateway
-version: "2.2.0"
+version: "2.2.6"
 slug: ggs_gateway
 description: Spider Farmer GGS controller over Bluetooth – MQTT entities (discovery) and the 3D web app, no cloud
 url: https://github.com/cr0ssn0tice/Spider-Farmer-GGS-Controller-MQTT

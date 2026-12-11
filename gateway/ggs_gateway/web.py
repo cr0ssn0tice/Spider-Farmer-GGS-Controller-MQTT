@@ -55,6 +55,7 @@ class WebServer:
     @web.middleware
     async def guard(self, req: web.Request, handler):
         if not self._allowed(req):
+            log.info("web: denied %s %s from %s (token/IP)", req.method, req.path, req.remote)
             if req.path.startswith("/gw/") or req.path.endswith("api.php"):
                 return web.json_response({"error": "forbidden"}, status=403)
             return web.Response(status=403, content_type="text/html",
@@ -80,7 +81,9 @@ class WebServer:
                 "proto": self.link.proto, "version_active": self.link.version,
                 "fellBack": bool(self.link.client and self.link.client.fell_back),
                 "mqtt": bool(self.mqtt and self.mqtt.up), "mqttBase": self.mqtt.base if self.mqtt else None,
-                "pausedUntil": int(self.link.paused_until) if self.link.paused_until > time.time() else 0}
+                "pausedUntil": int(self.link.paused_until) if self.link.paused_until > time.time() else 0,
+                "lastError": self.link.last_error, "attempts": self.link.attempts,
+                "diag": {k: self.link.diag.get(k) for k in ("adapters", "bluetoothd", "rfkill", "raspberry", "problems")} if self.link.diag else None}
 
     async def info(self, req: web.Request) -> web.Response:
         return web.json_response(self.status(), headers={"Cache-Control": "no-store"})
@@ -130,6 +133,7 @@ class WebServer:
         ws = web.WebSocketResponse(heartbeat=25, max_msg_size=4 * 1024 * 1024)
         await ws.prepare(req)
         self.clients.add(ws)
+        log.debug("web app connected from %s (%d open)", req.remote, len(self.clients))
         await ws.send_json({"type": "hello", **self.status()})
         try:
             async for msg in ws:
@@ -142,6 +146,7 @@ class WebServer:
                 asyncio.get_running_loop().create_task(self._handle(ws, q))
         finally:
             self.clients.discard(ws)
+            log.debug("web app disconnected (%d open)", len(self.clients))
         return ws
 
     async def _handle(self, ws: web.WebSocketResponse, q: dict) -> None:

@@ -45,6 +45,36 @@ within ~5–10 m of the controller. The MQTT Gateway of LoxBerry is used automat
 3. Open the plugin page *GGS Gateway*. Status shows the BLE and MQTT state. Without a configured address the
    gateway connects to the first controller advertising `SF-GGS-CB`.
 
+**Troubleshooting the installation**
+
+If the installation log shows `Error updating apt database` / `404 Not Found`, the LoxBerry has package sources that
+no longer exist (typical on Debian 11 *bullseye*: `bullseye-backports`, old `nodesource node_18`). The plugin
+installs anyway since 2.2.1 (it needs nothing from apt except `bluez`, usually already installed), but to repair
+the system via SSH:
+
+```bash
+grep -rl "bullseye-backports" /etc/apt/sources.list /etc/apt/sources.list.d/ \
+  | xargs -r sudo sed -i 's#deb.debian.org/debian bullseye-backports#archive.debian.org/debian bullseye-backports#'
+sudo mv /etc/apt/sources.list.d/nodesource.list /root/nodesource.list.disabled 2>/dev/null
+sudo apt update
+```
+
+**Bluetooth does not connect („connecting“ forever)**
+
+The status page shows a *Bluetooth diagnosis*; the same appears in the log. Typical causes on a Raspberry Pi:
+
+| Log / diagnosis | Fix (SSH) |
+|---|---|
+| `Failed to activate service 'org.bluez'` / *bluetoothd NOT running* | BlueZ is not running – usually because there is no adapter (next rows) |
+| *Bluetooth is disabled in /boot/config.txt (dtoverlay=disable-bt)* | `sudo nano /boot/config.txt` (or `/boot/firmware/config.txt`), put `#` before the line, reboot |
+| *Bluetooth kernel modules are blocked in /etc/modprobe.d* (LoxBerry images ship `dietpi-disable_bluetooth.conf`) | as root: `mv /etc/modprobe.d/dietpi-disable_bluetooth.conf /root/` and `reboot` |
+| *no Bluetooth adapter*, Raspberry Pi | `sudo apt install pi-bluetooth && sudo systemctl enable --now hciuart bluetooth`, or use a USB dongle |
+| *soft-blocked* | `sudo rfkill unblock bluetooth` |
+| *no controller found in the scan* | controller out of range, or the phone app / ESP32 bridge holds the only BLE link |
+
+Quick check: `ls /sys/class/bluetooth; systemctl status hciuart bluetooth --no-pager; rfkill list`.
+For an issue report set the log level to **debug**, reproduce and copy the *Log* tab (MAC addresses are shortened).
+
 **Plugin page**
 
 | Tab | Content |
